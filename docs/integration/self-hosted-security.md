@@ -193,3 +193,30 @@ and credential-derived tenant context, but raw readiness errors are logged and i
 are accepted without length/format validation. This is not captured-log or deployed-host evidence.
 Its TLS, secret-manager setup and full composed privacy remain an explicit host acceptance gap.
 This overlay does not add a restore feature or change the package's default migration behavior.
+
+## Audit boundary and remaining verification
+
+The [architecture](../architecture/overview.md), [guarantee layers](../product/invariants.md#guarantee-layers-and-evidence)
+and [readiness assessment](../quality/production-readiness.md) distinguish package behavior from
+host deployment evidence. The local standalone host is now available in
+[`examples/self-hosted`](../../examples/self-hosted/README.md); its
+[historical verification record](../../examples/self-hosted/VERIFICATION.md) covers that pinned
+composition, not the separate demo or every embedding application.
+
+Review these trust boundaries for each deployment:
+
+- Caller-supplied tenant IDs, actor IDs, metadata and provider payloads are untrusted until the host
+  derives/validates their meaning. Neither error brands nor UUIDs authenticate a caller.
+- RLS does not protect against SQL injection that can set the tenant GUC, or against a superuser,
+  owner bypass where applicable, BYPASSRLS role, compromised operator, or leaked backup.
+- In-process quotas/metrics reset on restart and multiply across replicas. Remote ingress limits,
+  TLS, database transport, retention, key custody, dependency monitoring and alert delivery require
+  separate operational evidence.
+- Statement/export consistency during concurrent writes and arbitrary lock interleavings require
+  workload-specific validation. Explicit transaction scope alone is not serializable isolation.
+- A source review and existing synthetic tests do not constitute a penetration test, current CVE
+  inventory, production readiness certificate, or regulatory attestation.
+
+Potential defects and unproven claims are tracked in the [technical debt register](../quality/technical-debt.md).
+Do not broaden published security promises without recording new acceptance evidence there or in
+the relevant host verification record.

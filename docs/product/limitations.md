@@ -2,7 +2,7 @@
 
 Borecount is a reusable component, not a managed accounting product.
 
-- The packages do not provide a hosted control plane, UI, customer onboarding, or deployment automation.
+- The packages do not provide a hosted control plane, UI, or customer onboarding. The optional [self-hosted example](../../examples/self-hosted/README.md) supplies local installation and lifecycle commands; fleet deployment remains host-owned.
 - A host must supply authentication middleware, secret management, TLS, rate limiting, monitoring, and lifecycle management.
 - PostgreSQL 16 is the supported persistence model; alternative databases are not implemented.
 - Amounts are single-currency per transaction. Foreign-exchange pricing and realized/unrealized gain accounting are outside the current contract.

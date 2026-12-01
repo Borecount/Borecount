@@ -33,10 +33,15 @@ ambiguous timeout without first reconciling state through a read API.
 
 ## Core-only commands
 
-Tenant/bootstrap creation and other host composition commands are outside the
-reusable HTTP adapters. Bootstrap database constraints prevent duplicates.
-Hosts must supply their own durable request key when automatic retry requires
-a replay response.
+Tenant provisioning is outside the reusable HTTP adapters.
+`TenantProvisioningService.provisionTenant` compares a stable lowercase UUIDv7, trimmed
+tenant/key names, role and retained raw credential with current persisted state. An exact
+retry returns `created: false`; a mismatch or revoked credential fails.
+`bootstrapInitialAdmin` is a global first-key operation and returns `null` when any key
+already exists, including revoked keys. It is not a replay lookup. Retain the same
+credential across ambiguous outcomes, and make host callbacks retry-safe. See
+[provisioning and recovery](../../packages/postgres-adapter/README.md#host-invoked-tenant-provisioning)
+and the [core policy](../../packages/core/src/tenant/provisioning.ts).
 
 ## Payload comparison details
 

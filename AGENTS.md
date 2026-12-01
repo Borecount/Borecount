@@ -70,6 +70,9 @@ The reference API demo host lives in a separate repository.
 - Before creating a branch, always fetch `origin main` with escalation first and branch from latest main.
   Reuse the task branch for ongoing work. Never invent issue identifiers.
 - For prose shell arguments use file input or quoted heredocs; never inline backticks.
+- Linear is the project task tracker. Public release descriptions, versioned release notes, and
+  changelog entries must not link to Linear tasks; follow the
+  [public release writing policy](docs/governance/release-policy.md#public-release-writing).
 - For Linear work, read the issue/criteria before implementation. Current code/docs take precedence over
   stale completed issues. Keep authorized status updates accurate and report validation/remaining gaps.
 

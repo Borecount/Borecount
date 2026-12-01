@@ -1,5 +1,11 @@
 # OpenAPI Contract Governance Gap Analysis
 
+## Governance assessment scope
+
+This assessment concerns the named contract-governance mechanisms. It does not establish
+complete semantic coverage of every endpoint or deployed branch-protection settings.
+For current checks and their limits, see [testing](../quality/testing.md).
+
 ## Current State
 
 The previously identified governance gaps are closed by deterministic verification:

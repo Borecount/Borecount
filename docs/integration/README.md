@@ -203,4 +203,4 @@ Register authentication middleware before the route adapter and populate `tenant
 
 ### Migration failure
 
-Stop the rollout and keep application code at the version compatible with the current schema. Inspect the failed Drizzle migration, database permissions, and PostgreSQL version; restore from the deployment backup when required. Do not assume that downgrading a package rolls back the database. Follow the [upgrade procedure](./versioning.md#consumer-upgrade-sequence) and the [backup/restore runbook](../runbooks/backup-restore-drill-mvp.md).
+Stop the rollout and keep application code at the version compatible with the current schema. Inspect the failed Drizzle migration, database permissions, and PostgreSQL version; restore from the deployment backup when required. Do not assume that downgrading a package rolls back the database. Follow the [upgrade procedure](./versioning.md#consumer-upgrade-sequence) and the [backup/restore runbook](../runbooks/portable-backup-restore.md).

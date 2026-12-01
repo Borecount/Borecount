@@ -155,7 +155,7 @@ the product and make a first posting. Repository development requires Bun 1.x an
 4. Migrate the local database:
    `bun run db:migrate`
 
-The current schema installs from [one baseline](drizzle/0000_2026-11-09-baseline.sql). Recreate existing development and test databases initialized from any earlier migration chain before running the current migration command. See the [migration policy](docs/integration/versioning.md).
+The current schema installs from the [baseline](drizzle/0000_2026-11-09-baseline.sql) followed by two reconciliation migrations; see the [schema guide](docs/architecture/database-schema.md#migrations). Recreate existing development and test databases initialized from any earlier migration chain before running the current migration command. See the [migration policy](docs/integration/versioning.md).
 
 ## Test strategy
 
@@ -177,7 +177,7 @@ The current schema installs from [one baseline](drizzle/0000_2026-11-09-baseline
 
 ## CI strategy
 
-- The unit job runs `bun run test:unit` and `bun run typecheck` without PostgreSQL.
+- The quality job runs DB-free unit tests, both typechecks, lint, build, contract, release and packed-package checks without PostgreSQL.
 - The integration job provisions PostgreSQL 16, checks connectivity, resets the ephemeral test database, runs migrations, and then runs the package integration suite.
 - Pull requests must pass `OpenAPI Contract Governance`: deterministic verification fails on runtime/OpenAPI mismatch for governed contract surface.
 - Local pre-push contract check: `bun run contract:verify`.
@@ -208,5 +208,8 @@ The current schema installs from [one baseline](drizzle/0000_2026-11-09-baseline
 - [Versioning, migrations, and publication](docs/integration/versioning.md)
 - [Idempotency reference](docs/integration/idempotency.md)
 - [Release policy](docs/governance/release-policy.md)
-- [Persistence and package architecture](docs/product/overview.md)
+- [Database schema and field semantics](docs/architecture/database-schema.md)
 - [Known limitations](docs/product/limitations.md)
+- [Feature matrix](docs/product/feature-matrix.md)
+- [Repository map](docs/architecture/project-map.md)
+- [AI reading routes](docs/ai-context/README.md)

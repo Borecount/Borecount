@@ -39,6 +39,17 @@ The `0.6.0` Borecount rename is a direct cutover: no old-name aliases, dual
 publishing, deprecation notices or compatibility window are required. This
 exception does not authorize deleting old published artifacts.
 
+## Public release writing
+
+Borecount uses Linear for task tracking. Public GitHub release descriptions, versioned release
+notes and changelog entries must not contain links to Linear tasks. Describe changes directly in
+terms of product behavior, compatibility, fixes and required integrator/operator actions. Keep
+internal task context and private discussion in Linear. Public technical references may link to
+the repository's documentation, commits and pull requests when useful.
+
+This rule concerns release prose; the existing issue-ID conventions for branches and PR titles
+remain in effect. It does not authorize publication or rewriting historical releases.
+
 ## Tags and publication
 
 - Each package independently selects its npm tag: stable versions use `latest`;
@@ -66,7 +77,8 @@ errors fail the release rather than counting as a missing version. The final smo
 1. Update changed package versions, their notes, and `CHANGELOG.md`. Update internal
    minimum ranges only if required; update OpenAPI only with the HTTP version.
    Change all package versions together when changing `major.minor`.
-2. Document breaking changes, deprecations, idempotency changes, and operator
+2. Follow the [public release writing policy](#public-release-writing), omitting Linear task links.
+   Document breaking changes, deprecations, idempotency changes, and operator
    migration steps. For schema changes, follow the [migration verification
    policy](../integration/versioning.md#upgrade-verification).
 3. Pass unit and PostgreSQL integration tests, lint, typecheck, build,

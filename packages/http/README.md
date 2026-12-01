@@ -24,8 +24,7 @@ HTTP mapping helpers for `@borecount/core` domain/application errors.
   - `RateLimitExceededResponse` type
   - `readWhereParameter`, typed list-filter field maps, and URL-encoded JSON schema helpers
   - `ErrorResponse` type
-- `@borecount/http/errors`: schema and response contracts
-- `@borecount/http/errors`: error mapping
+- `@borecount/http/errors`: schemas, response contracts and error mapping
 - `@borecount/http/route-specs`: default route error response specs
 - `@borecount/http/route-core`: `AdjustmentAuthorizationContext<Request>`,
   `AdjustmentAuthorizationHook<Request>`, and `LedgerAdapterOptions<Request>` for host-owned
@@ -197,7 +196,7 @@ Hold reads use `GET /v1/holds` and `GET /v1/holds/{id}`. The nested
 `/entries`, `/captures`, and `/credit-allocations` routes return independently paginated lists;
 all hold list routes use typed `where` filters and the shared cursor and limit contract.
 
-Before production use, cross-check this README against the OpenAPI shipped with the installed package version and review the [documentation publication checklist](../../docs/integration/versioning.md#documentation-publication-checklist).
+Before production use, cross-check this README against the OpenAPI shipped with the installed package version and review the [release checklist](../../docs/governance/release-policy.md#release-checklist).
 
 `toHttpErrorPayload` returns `HttpErrorPayload` with separate `statusCode`, `headers`, and `body`.
 The 429 branch requires the retry body and header. Use the canonical `RateLimitExceededError`

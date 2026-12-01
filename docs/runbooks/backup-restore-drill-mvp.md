@@ -2,6 +2,10 @@
 
 ## Scope
 
+Historical local drill, retained for its original evidence. Use the current
+[portable backup and isolated restore procedure](./portable-backup-restore.md) for new recovery work.
+The timings and test counts below are historical, not measurements of the current release.
+
 This runbook defines the MVP local backup/restore drill baseline.
 
 Recovery targets in scope:

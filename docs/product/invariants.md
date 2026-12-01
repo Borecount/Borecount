@@ -42,8 +42,8 @@ A debit adjustment against a grant-enabled target account consumes existing elig
 
 Account statements use the same historical snapshot boundary as `balance-as-of`. The opening balance
 includes events effective at `from`; statement movements cover `(from, as_of]`, and the closing
-balance includes events effective at `as_of`. For each of posted, reserved, and available minor
-units, opening plus all movement deltas equals closing. Movement pages are ordered by
+balance includes events effective at `as_of`. For a stable committed dataset, each of posted, reserved, and available minor
+units reconciles as opening plus all movement deltas equals closing. Movement pages are ordered by
 `(effective_at, id)` ascending and the opaque cursor encodes that complete tie-break tuple. It is
 bound to tenant, account, `from`, and `as_of`. Reconciliation applies after aggregating movement
 deltas from every page; each page repeats the same range-level opening and closing values.
@@ -66,3 +66,44 @@ backdated postings through later materialized balances.
 ## Authentication contract
 
 The reference HTTP composition exchanges an API key for an access token with an exact default TTL of 900 seconds. Revoking the backing API key invalidates its access tokens on the next authenticated request. Hosts remain responsible for key storage, TLS, secret rotation, and perimeter controls.
+
+## Guarantee layers and evidence
+
+This table separates application behavior, database defenses and test-source evidence. A test listed
+here is not a claim it was run in this audit; current execution results are in
+[audit metadata](../ai-context/audit-metadata.md). Supported service behavior assumes callers use the
+application ports and a correctly configured host. Unrestricted owner SQL is a different trust boundary.
+
+| Guarantee | Code authority | PostgreSQL defense | Test evidence / proof boundary |
+| --- | --- | --- | --- |
+| Balanced, nonzero, same-asset entries | `TransactionEntity`, `CreateTransactionUseCase`, entry validators | Typed columns, scoped FKs and grant attribution guards; not every application rule is a universal direct-SQL constraint | Core entity/use-case tests; posting and asset-model integration suites |
+| Atomic financial effects | Resource repository transaction callbacks; unit-of-work binding | BEGIN/COMMIT/rollback, including deferred constraint failure | Posting, grant-hardening, correction and unit-of-work integration suites |
+| Retry identity | Payload/entry-multiset and metadata comparison; core command validation | Tenant/reference unique indexes plus operation locks | Posting/reversal/correction/adjustment/hold/grant integration suites; no universal retry semantics for all create APIs |
+| Prevent spending reserved/absent capacity | Available-balance policy; signed atomic account updates; locked grant allocation | Row locks, overdraft/reservation checks, nonnegative capacity and deferred provenance checks | Available-balance and grant-hardening concurrent integration scenarios |
+| Historical balances and statements | Same-transaction snapshots; backdated propagation | Snapshot deduplication and time/ID indexes | Balance/statement integration suites; no frozen multi-request snapshot |
+| Preserve original financial events | Reversals/corrections append compensating entries; no update/delete service API | Grant lineage/capability/metadata guards; least-privilege role restricts mutation | Metadata, reversal, correction, grant and security suites; owner access is trusted, ordinary journal immutability is not a blanket DB trigger guarantee |
+| Tenant isolation | Tenant-scoped inputs/predicates and unit-of-work checks | Transaction-local tenant context, scoped FKs, baseline RLS plus optional full overlay | Security-baseline and cross-tenant integration tests; shared runtime SQL can change its trusted tenant GUC |
+| Exact integer arithmetic | bigint money/entry arithmetic; explicit positive-int64 grant/adjustment validation | bigint range rejects overflow and rolls back | Grant boundary tests; generic posting/projection overflow consistency needs broader acceptance evidence |
+| Safe client errors | Shared branded error catalogue and HTTP mapper; driver error translation | SQLSTATE used internally, diagnostics excluded from DTOs | Core/HTTP error tests, adapter privacy tests, host canary lifecycle tests; deployment log hygiene remains host acceptance |
+
+### Races, deadlocks and recovery
+
+Account mutations serialize on database rows; grant-enabled account/grant locking has a documented
+order. Existing tests exercise competing reservations, partial captures, refunds, adjustments and
+same-reference retries. This is evidence for those scenarios, not a proof that every multi-account
+bulk/correction/host lock interleaving is deadlock-free. A PostgreSQL victim transaction rolls back;
+the package does not automatically retry deadlocks or serialization errors. Hosts should retry only
+an operation whose [retry contract](../integration/idempotency.md) permits it, preserving its exact
+command and resolving an ambiguous commit outcome through reads.
+
+`ALLOW` explicitly permits a negative normalized balance. A host must select `DISALLOW` for an
+account whose available funds must bound spending. Incoming held funds are excluded from available
+capacity. Correctness still depends on authenticated tenant inputs, explicit transactions and not
+bypassing the application with privileged SQL. External payments, usage measurement and outbox
+consumers require their own idempotency and reconciliation.
+
+Financial history is immutable through the supported operations, while current account projections
+and backdated account snapshots are mutable. Grant capacity versions are append-only rebuildable
+projections. Restore/repair must follow [recovery procedures](../runbooks/portable-backup-restore.md),
+not manual balance or lineage edits. No cryptographic tamper-proofing, certification or regulatory
+compliance follows from these guarantees.
