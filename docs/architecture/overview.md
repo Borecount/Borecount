@@ -55,8 +55,8 @@ sequenceDiagram
   Host->>Routes: Trusted tenant/key context
   Routes->>Service: Validated camelCase command, bigint amounts
   Service->>Repo: Validated application input
-  Repo->>DB: BEGIN; transaction-local tenant context
-  Repo->>DB: Validate accounts; lock; resolve reference
+  Repo->>DB: BEGIN, transaction-local tenant context
+  Repo->>DB: Validate accounts, lock, resolve reference
   alt New command
     Repo->>DB: Entries, balances, snapshots, optional grant lineage
   else Exact retry

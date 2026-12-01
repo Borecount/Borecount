@@ -4,6 +4,60 @@ Audit date/revision, inventory definitions and current test results are in [meta
 This record owns document dispositions, structural changes and delivery validation. The central
 [index](../README.md#canonical-sources) owns the subject-to-canonical-source table.
 
+The original audit's checkout-only validation did not establish that links worked in published npm artifacts;
+the publication follow-up below records the gap and the required checks.
+
+## Link audit rules by distribution context
+
+- Internal repository documentation keeps relative file links and heading anchors. Validate them
+  against the checkout after moves; do not convert the whole documentation tree to GitHub URLs.
+- Audit every publishable workspace's README as consumer-facing npm documentation, using its
+  manifest's `private`, `files`, exports and build command to establish the publication boundary.
+  A link resolving in the checkout is not sufficient evidence that it works after installation.
+- In package READMEs, use absolute public GitHub URLs for repository documentation, source files
+  and sibling-package files outside that package's tarball. Preserve heading fragments. Use the
+  existing `https://github.com/Borecount/Borecount/blob/main/` convention for current guidance;
+  preserve version/commit-pinned targets for historical or version-specific evidence. Links to
+  `main` are current guidance, not a versioned contract; the installed package's OpenAPI and
+  migrations remain authoritative for that release.
+- Relative links within a package may remain when their targets actually ship, such as
+  `@borecount/http`'s `./openapi/openapi.yaml`. Check tarball membership rather than assuming a
+  neighboring workspace or the repository's `docs/` tree will be installed.
+- Audit generated packaged documentation separately. Source runbooks retain repository-relative
+  links; the build must adapt their links to packaged files or absolute public targets. Do not
+  change repository source links merely to make generated artifacts work.
+- After package README or packaged-documentation edits, run `bun run build:packages` followed by
+  `bun run pack:verify`, as CI builds before packing. Review all public package READMEs even though
+  the current automated relative-link loop covers only the PostgreSQL README and packaged security
+  runbook. Preserve all existing smoke, migration-integrity and import checks; a checkout link scan
+  or pack dry run does not replace clean-install verification.
+- Check GitHub URL paths and fragments against local tracked targets, and report remote availability
+  separately if tested. Keep dated audit evidence distinct from later verification results.
+
+## npm publication follow-up (2026-12-01)
+
+The original consolidation introduced repository-relative links into package READMEs without
+checking the installed publication boundary. Rebuilding and running the unchanged `pack:verify`
+reproduced `package README has a broken packaged link: ../../docs/product/credit-grants.md`.
+The PostgreSQL README's release-checklist link had the same problem; the repository `docs/` tree
+is not included in that package's tarball.
+After fixing the README, the same check exposed `security runbook has a broken packaged link:
+../architecture/overview.md`. The adapter build's existing link rewriting also needed to cover
+the runbook's new architecture, readiness, technical-debt and self-hosted example references.
+
+All five public package READMEs (core, HTTP, PostgreSQL, Fastify and Express) were reviewed.
+Links outside each package were changed to absolute GitHub URLs, including sibling-package
+OpenAPI and provisioning references. The HTTP README's relative OpenAPI link was retained because
+that file ships in the same package. Internal repository documentation retains relative links.
+The adapter build command now rewrites those additional links only in the packaged runbook;
+its source keeps relative links. No CI checks were disabled, weakened or changed.
+
+Follow-up verification passed: `bun run build:packages`, `bun run pack:verify`, `bun run lint`,
+`bun run typecheck`, `bun run test:unit`, `bun run release:verify` and `git diff --check`.
+All five README link sets were checked, including 24 GitHub paths/fragments against tracked local
+targets and the remaining relative OpenAPI target against the HTTP package's publication manifest.
+Remote URL availability was not tested. No database or publication operation was performed.
+
 ## Original document inventory
 
 All **61 original tracked Markdown documents** are listed individually below. Original names

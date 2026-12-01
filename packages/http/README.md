@@ -36,7 +36,7 @@ validation and auth-context checks; `false` preserves both checks. Missing, `und
 another invalid value makes adapter registration fail synchronously. The registration options
 argument itself is optional only so the adapter can report that error. The framework adapters also
 export `LedgerAdapterOptions` bound to their request type. See the
-[trusted actor integration guide](../../docs/integration/adjustment-authorization.md) for callback
+[trusted actor integration guide](https://github.com/Borecount/Borecount/blob/main/docs/integration/adjustment-authorization.md) for callback
 timing, detached body snapshots, result matching, and the explicit trusted-service opt-out.
 
 ## Usage
@@ -153,7 +153,7 @@ to the host. These free protection contracts require no subscription or commerci
 
 ## Canonical contract
 
-The source-of-truth HTTP contract is [`openapi/openapi.yaml`](./openapi/openapi.yaml). Runtime contract definitions and OpenAPI must change together and pass `bun run contract:verify`. See the repository [integration guide](../../docs/integration/README.md) for host responsibilities and conventions.
+The source-of-truth HTTP contract is [`openapi/openapi.yaml`](./openapi/openapi.yaml). Runtime contract definitions and OpenAPI must change together and pass `bun run contract:verify`. See the repository [integration guide](https://github.com/Borecount/Borecount/blob/main/docs/integration/README.md) for host responsibilities and conventions.
 
 Asset contracts cover `POST /v1/assets`, `GET /v1/assets/{id}`, and `GET /v1/assets`.
 An authenticated tenant ADMIN can register an asset using `{ code, scale }`. Codes are trimmed
@@ -189,14 +189,14 @@ Reconciliation history exposes upload metadata at `GET /v1/reconciliation/upload
 normalized input pages at `GET /v1/reconciliation/uploads/{id}/records`, and typed filtered pages
 at `GET /v1/reconciliation/uploads` and `GET /v1/reconciliation/runs`. Run list items contain
 summary counts. Fetch result rows separately through the paginated results endpoint.
-See the [reconciliation runbook](../../docs/runbooks/baseline-reconciliation.md) for recovery after
+See the [reconciliation runbook](https://github.com/Borecount/Borecount/blob/main/docs/runbooks/baseline-reconciliation.md) for recovery after
 a lost response.
 
 Hold reads use `GET /v1/holds` and `GET /v1/holds/{id}`. The nested
 `/entries`, `/captures`, and `/credit-allocations` routes return independently paginated lists;
 all hold list routes use typed `where` filters and the shared cursor and limit contract.
 
-Before production use, cross-check this README against the OpenAPI shipped with the installed package version and review the [release checklist](../../docs/governance/release-policy.md#release-checklist).
+Before production use, cross-check this README against the OpenAPI shipped with the installed package version and review the [release checklist](https://github.com/Borecount/Borecount/blob/main/docs/governance/release-policy.md#release-checklist).
 
 `toHttpErrorPayload` returns `HttpErrorPayload` with separate `statusCode`, `headers`, and `body`.
 The 429 branch requires the retry body and header. Use the canonical `RateLimitExceededError`

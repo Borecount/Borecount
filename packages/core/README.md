@@ -57,8 +57,8 @@ Core contains executable transaction/account invariants and application services
 - deterministic reconciliation matching
 - credit grant amount, consumption/compensation consistency, and nonnegative capacity validation
 
-Persistence-dependent atomicity and idempotency are implemented by adapters against these contracts. See the repository [invariants guide](../../docs/product/invariants.md) for the guarantees exposed to integrators.
-Credit grant posting and lot reconciliation are documented in the [credit grants guide](../../docs/product/credit-grants.md).
+Persistence-dependent atomicity and idempotency are implemented by adapters against these contracts. See the repository [invariants guide](https://github.com/Borecount/Borecount/blob/main/docs/product/invariants.md) for the guarantees exposed to integrators.
+Credit grant posting and lot reconciliation are documented in the [credit grants guide](https://github.com/Borecount/Borecount/blob/main/docs/product/credit-grants.md).
 
 ### Transaction metadata
 
@@ -86,9 +86,9 @@ const result = await useCase.execute(command);
 
 ## Integration
 
-Application hosts should normally compose this package through a route adapter and `@borecount/postgres-adapter`. See the repository [integration guide](../../docs/integration/README.md) and [architecture overview](../../docs/product/overview.md).
+Application hosts should normally compose this package through a route adapter and `@borecount/postgres-adapter`. See the repository [integration guide](https://github.com/Borecount/Borecount/blob/main/docs/integration/README.md) and [architecture overview](https://github.com/Borecount/Borecount/blob/main/docs/product/overview.md).
 
-Before production use, pin compatible Borecount package versions and cross-check behavior against the released OpenAPI shipped with that version; see [versioning and publication](../../docs/integration/versioning.md).
+Before production use, pin compatible Borecount package versions and cross-check behavior against the released OpenAPI shipped with that version; see [versioning and publication](https://github.com/Borecount/Borecount/blob/main/docs/integration/versioning.md).
 
 ## List filters
 
@@ -220,7 +220,7 @@ composition and exposes `generateApiKey`. Generate and securely retain the crede
 then pass a stable tenant UUID, tenant/key names and explicit ADMIN or SERVICE role to
 `provisionTenant`. Core validates roles and exact retry identity; the persistence transaction
 port owns serialization and atomic rollback. The capability is reserved for trusted hosts,
-separate from tenant-facing application services. See the [adapter provisioning example](../postgres-adapter/README.md#host-invoked-tenant-provisioning)
+separate from tenant-facing application services. See the [adapter provisioning example](https://github.com/Borecount/Borecount/blob/main/packages/postgres-adapter/README.md#host-invoked-tenant-provisioning)
 for host composition, recovery and administrative HTTP ownership.
 
 ## Error imports
