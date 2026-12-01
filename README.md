@@ -1,17 +1,115 @@
 # Borecount
 
-An embeddable double-entry ledger for JavaScript and TypeScript applications on PostgreSQL.
+The open-source credit ledger for AI and API products.
 
-Borecount is for backend developers and CTOs building products with internal balances.
-Use the `@borecount/*` packages to record balanced postings, retry requests without double-posting,
-and preserve transaction history through reversals and corrections.
+Reserve credits before execution. Capture actual usage costs. Release unused funds.
+Keep every balance change auditable.
 
-The packages run inside your application. Your team owns deployment, authentication and operations.
-Borecount does not move money through banks or payment networks; it records your application's
-ledger events. See the [product overview](docs/product/overview.md) and
-[known limitations](docs/product/limitations.md).
+Embeddable TypeScript double-entry ledger with PostgreSQL persistence.
+For AI SaaS, API products and developer infrastructure, Borecount supplies the ledger layer
+behind prepaid credits, internal wallets and per-request spending caps. Your application
+measures usage and sets prices; Borecount records balanced credit movements.
 
-Explore the [live demo](https://borecount.dev), or run the self-hosted example below.
+[Run the demo](https://borecount.dev/console.html) ·
+[Demo source and local setup](https://github.com/Borecount/Borecount-demo) ·
+[Quick Start](#try-borecount-self-hosted)
+
+## AI/API prepaid credits
+
+Grant 100 credits → reserve 20 before execution → simulate a usage cost of 12 → capture 12 →
+release the unused 8. The final posted and available balance is 88 credits.
+A failed request can release the entire reservation without a usage posting.
+The demo's first recommended guide runs this flow through REST or Library mode and shows
+credit history, including reservation and release movements.
+
+In the existing API, **reserve** is `holds.create`, **capture** is `holds.commit`, and
+**release** is `holds.void`. A partial commit leaves the rest reserved until explicitly voided
+or captured; it is not released automatically.
+
+```ts
+import type { ApplicationServices } from '@borecount/core/application';
+
+// Host-composed services and already provisioned accounts using one tenant asset.
+async function aiCreditRequest(
+  services: ApplicationServices,
+  scope: { tenantId: string; ledgerId: string; fundingId: string;
+    creditsId: string; usageId: string; currency: string },
+  requestId: string,
+) {
+  const { tenantId, ledgerId, fundingId, creditsId, usageId, currency } = scope;
+  // Demo convention: asset scale 2, 100 minor units = 1 simulated credit.
+  // creditsId is CREDIT-normal, grantEnabled, DISALLOW; funding/usage are ordinary.
+  await services.creditGrants.create({
+    tenantId, ledgerId, accountId: creditsId, fundingAccountId: fundingId,
+    reference: `${requestId}:grant`, amountMinor: 10000n,
+  });
+  const hold = await services.holds.create({
+    tenantId, ledgerId, reference: `${requestId}:reserve`, currency,
+    entries: [
+      { accountId: creditsId, signedAmountMinor: 2000n, currency },
+      { accountId: usageId, signedAmountMinor: -2000n, currency },
+    ],
+  });
+  // Simulated host-calculated usage cost. No metering or AI call occurs here.
+  await services.holds.commit({
+    tenantId, holdId: hold.holdId, reference: `${requestId}:capture`, amountMinor: 1200n,
+  });
+  await services.holds.void({ tenantId, holdId: hold.holdId });
+  return services.creditGrants.getBalance(tenantId, creditsId);
+}
+```
+
+On an otherwise unused credit account, `remainingMinor` is `8800n` (88 demo credits).
+Positive entries are debits; debiting a CREDIT-normal wallet reduces its displayed balance.
+Compose `ApplicationServices` with the PostgreSQL adapter using the
+[integration guide](docs/integration/README.md#embed-borecount-in-your-application).
+Production orchestration must persist stable references and resource IDs, reconcile ambiguous
+outcomes and recover incomplete workflows. After failed execution, void the hold; after an
+ambiguous capture, retry/reconcile the same capture reference before deciding how to continue.
+External execution and ledger writes do not share one database transaction.
+
+## Why not build your own balance tables?
+
+A balance column alone does not explain where value went. Retries, concurrent workers,
+partial failures and expiring grants require a transactional history and reservation model.
+
+- **Idempotency:** identical supported write retries reuse stable references; changed payloads
+  fail explicitly rather than silently posting twice.
+- **Concurrency protection:** database transactions, locks and overdraft rules protect available
+  capacity. Hosts still implement deadlock/serialization retry policy.
+- **Reservations:** reserve before execution, partially capture actual cost, then release the rest.
+- **Credit expiration:** immutable grant lots and allocation lineage, with explicit expiration
+  preview/run operations. Hosts schedule expiration; reserved capacity remains protected.
+- **Transaction history:** balanced postings, bounded statements and compensating reversals
+  preserve the original financial events.
+
+See [ledger invariants](docs/product/invariants.md), [idempotency](docs/integration/idempotency.md)
+and [credit grants](docs/product/credit-grants.md) for precise guarantees and constraints.
+
+## Product boundaries and production readiness
+
+Borecount handles the transactional ledger layer. Metering, pricing, business spending policy,
+invoicing, external payments and deployment remain host application responsibilities.
+It is not a complete billing platform, payment processor, usage metering system, banking
+infrastructure, managed cloud service or compliance-certified product.
+
+Packages run inside your application. Your team owns authentication, authorization, TLS,
+database roles, monitoring, backups and recovery. PostgreSQL 16 is the supported persistence
+model; each transaction uses one asset/currency. Packages are pre-1.0, and a breaking minor
+release may require migration. No published TPS/latency/HA envelope or compliance certification
+is established. Validate concurrency, capacity, failure recovery and security for your workload.
+The disposable demo is not evidence of production acceptance.
+See [known limitations](docs/product/limitations.md),
+[deployment security](docs/integration/self-hosted-security.md) and
+[versioning](docs/integration/versioning.md).
+
+## Other supported use cases
+
+Borecount remains a general-purpose double-entry ledger: internal wallets, marketplace splits,
+authorization/capture, promotional credits, loyalty balances and baseline reconciliation.
+These record application ledger events; payments, payouts and provider integrations remain
+host-owned. The [demo](https://borecount.dev/console.html) retains its other guided scenarios.
+See [product overview](docs/product/overview.md).
 
 ## Try Borecount: self-hosted
 
@@ -110,5 +208,5 @@ The current schema installs from [one baseline](drizzle/0000_2026-11-09-baseline
 - [Versioning, migrations, and publication](docs/integration/versioning.md)
 - [Idempotency reference](docs/integration/idempotency.md)
 - [Release policy](docs/governance/release-policy.md)
-- [Database schema and field semantics](docs/database-schema.md)
+- [Persistence and package architecture](docs/product/overview.md)
 - [Known limitations](docs/product/limitations.md)
