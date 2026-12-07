@@ -2,6 +2,10 @@
 
 Drizzle/PostgreSQL adapter for `@borecount/core`.
 
+Start with the [Quick Start](https://borecount.dev/quickstart.html)
+to try Borecount, or follow the [integration guide](https://github.com/Borecount/Borecount/blob/main/docs/integration/README.md#embed-borecount-in-your-application)
+to embed it in your application.
+
 This package contains infrastructure implementations:
 
 - `DrizzleLedgerRepository`
@@ -133,7 +137,14 @@ when the key store is already initialized.
 
 ### Credit-grant allocation locking
 
-Mutations that touch grant-enabled accounts lock those account rows in account-ID order before locking grants or writing ledger history. Ordinary accounts are not pre-locked; their balance projection is updated atomically in account-ID order, and PostgreSQL takes the row lock for the duration of that update and transaction. Holds support grant-enabled accounts: debit reservations allocate exact grant lots in FEFO order. Commit consumes those allocations and void releases the uncommitted remainder; see the [grant lifecycle](https://github.com/Borecount/Borecount/blob/main/docs/product/credit-grants.md). Grant issuance never converts an existing account or scans its history. Transaction posting groups inserted entries by account and processes accounts in account-ID order. For each grant-enabled account it performs one `SELECT ... FOR UPDATE` of the account's grants, ordered by `expires_at ASC NULLS LAST, created_at ASC, id ASC`. A grant-enabled account with debit entries loads one latest immutable capacity version per grant and updates that in-memory projection after every allocation so later entries in the same transaction observe earlier allocations. Each new lineage row appends its next cumulative version in the same transaction; versions are rebuildable from authoritative ledger entries and lineage and cannot be updated or deleted. Reversals load the original transaction lineage once per grant-enabled account and copy each original entry's exact grant split.
+Mutations that touch grant-enabled accounts lock those account rows in account-ID order before locking grants or writing ledger history. Ordinary accounts are not pre-locked; their balance projection is updated atomically in account-ID order, and PostgreSQL takes the row lock for the duration of that update and transaction.
+
+Holds support grant-enabled accounts: debit reservations allocate exact grant lots in FEFO order.
+Partial commits consume only those reserved lots, including after expiration; void releases the
+uncommitted remainder. See the [grant lifecycle](https://github.com/Borecount/Borecount/blob/main/docs/product/credit-grants.md)
+and the [prepaid credits example](https://github.com/Borecount/Borecount/blob/main/README.md#aiapi-prepaid-credits).
+
+Grant issuance never converts an existing account or scans its history. Transaction posting groups inserted entries by account and processes accounts in account-ID order. For each grant-enabled account it performs one `SELECT ... FOR UPDATE` of the account's grants, ordered by `expires_at ASC NULLS LAST, created_at ASC, id ASC`. A grant-enabled account with debit entries loads one latest immutable capacity version per grant and updates that in-memory projection after every allocation so later entries in the same transaction observe earlier allocations. Each new lineage row appends its next cumulative version in the same transaction; versions are rebuildable from authoritative ledger entries and lineage and cannot be updated or deleted. Reversals load the original transaction lineage once per grant-enabled account and copy each original entry's exact grant split.
 
 Grant locks remain held until the posting transaction commits or rolls back. Lineage rows, ledger entries, balance updates, and snapshots are written in that same transaction. The database constraints, row-level tenant policy, and deferred attribution and exact-compensation triggers remain the final boundary checks; there is no mutable authoritative grant-balance column.
 

@@ -50,6 +50,13 @@ The reference API demo host lives in a separate repository.
 
 - Start with task-relevant files and targeted searches; broaden when dependencies or evidence require.
   Reuse results until the task or repository state changes.
+- For code navigation, activate the current checkout/worktree in Serena (registered project: `borecount`)
+  and read its initial instructions. Prefer symbol overview, symbol lookup, and reference tools first.
+  Use `rg` for literal text, documentation, and configuration searches.
+- Use existing semantic tools rather than writing ad hoc code parsers. If Serena is unavailable or
+  results are incomplete, state the fallback and verify the affected scope with targeted searches.
+  Reference results are not proof of completeness across packages or repositories.
+- Serena navigation does not replace the required typechecks, tests, or other verification below.
 - Use subagents only when authorized and useful. Research externally when current/external facts
   are needed; use repository evidence for project behavior.
 - Make minimal focused edits, preserving existing behavior unless the task changes it. Avoid unrelated

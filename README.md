@@ -12,7 +12,7 @@ measures usage and sets prices; Borecount records balanced credit movements.
 
 [Run the demo](https://borecount.dev/console.html) ·
 [Demo source and local setup](https://github.com/Borecount/Borecount-demo) ·
-[Quick Start](#try-borecount-self-hosted)
+[Quick Start](https://borecount.dev/quickstart.html)
 
 ## AI/API prepaid credits
 
