@@ -140,6 +140,7 @@ async function main(args: string[]) {
           trial = {
             ...trial,
             dataCounts: fixture.dataCounts,
+            scenarioCounts: fixture.scenarioCounts,
             postgres: ready.identity,
             container: ready.isolation,
             warmup,
