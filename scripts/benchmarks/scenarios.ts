@@ -20,6 +20,8 @@ type Verification = Record<string, boolean>;
 export type ScenarioTrial = {
   dataCounts: Counts;
   scenarioCounts?: Counts;
+  measurementLimit?: number;
+  skipWarmup?: boolean;
   stepNames?: readonly string[];
   run(operation: Operation): Promise<Outcome>;
   verify(warmup: PhaseResult, measured: PhaseResult): Promise<Verification>;

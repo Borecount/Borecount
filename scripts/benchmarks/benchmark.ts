@@ -113,7 +113,7 @@ async function main(args: string[]) {
           stage = 'measurement';
           const warmup = await measureWithDrain({
             ...input,
-            durationMs: options.warmup * 1000,
+            durationMs: fixture.skipWarmup ? 0 : options.warmup * 1000,
             phase: 'warmup',
           });
           Object.assign(trial, {
@@ -129,11 +129,13 @@ async function main(args: string[]) {
           const measurement = await measureWithDrain({
             ...input,
             durationMs: options.duration * 1000,
+            maxOperations: fixture.measurementLimit ?? input.maxOperations,
             phase: 'measurement',
           }).finally(() => {
             void stopSampling();
           });
           trial.measurement = measurement;
+          trial.scenarioCounts = fixture.scenarioCounts;
           const measuredCpu = process.cpuUsage(cpu);
           const rssAfter = process.memoryUsage.rss();
           const lockWaitSamples = await stopSampling();
@@ -147,7 +149,6 @@ async function main(args: string[]) {
             !controller.signal.aborted;
           trial = {
             ...trial,
-            scenarioCounts: fixture.scenarioCounts,
             verification,
             passed: verified,
             metrics: {
@@ -160,8 +161,13 @@ async function main(args: string[]) {
               runnerRssBytes: { before: rssBefore, after: rssAfter },
             },
           };
+          const reservationRate = fixture.scenarioCounts?.committedReservationsPerSecond;
+          const throughput =
+            reservationRate === undefined
+              ? `${measurement.committedPerSecond.toFixed(1)} committed postings/s`
+              : `${reservationRate.toFixed(1)} committed reservations/s`;
           console.error(
-            `${options.scenario} workers=${concurrency} repetition=${repetition}: ${verified ? 'verified' : 'failed'}, ${measurement.committedPerSecond.toFixed(1)} committed/s`,
+            `${options.scenario} workers=${concurrency} repetition=${repetition}: ${verified ? 'verified' : 'failed'}, ${throughput}`,
           );
         } catch (error) {
           drainTimedOut = error instanceof DrainTimeout;
