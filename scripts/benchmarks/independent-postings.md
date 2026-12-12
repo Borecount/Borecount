@@ -11,9 +11,14 @@ both normal balances, so no startup funding is needed. The seed determines the n
 amount. Worker, phase, and sequence identify each tenant-scoped reference.
 
 The timed workload measures the public transaction service through commit and includes pool
-wait. Each new posting has two entries. Reported scenario counts include measured and warmup
-entries, persisted entries, maximum overlapping caller operations, and replay checks outside
-timing. The smoke posts and replays one setup reference before timing to prove identical retry
-behavior. Reconciliation checks all account effects, transaction and entry totals, distinct
-references, balanced postings, the ledger net, and tenant isolation. Warmup effects count only
-toward reconciliation.
+wait. Each new posting has two entries. Reported counts include measured and warmup entries,
+persisted entries, and peak overlapping caller operations for each phase. Smoke requires the
+measurement peak to reach the configured worker count. Caller overlap includes
+calls queued for a connection and does not measure concurrent PostgreSQL execution. Use a pool
+larger than one when exercising overlap with multiple database connections.
+
+The smoke posts and replays one setup reference before timing. Reconciliation checks both account
+IDs and signed amounts for each posting against the worker encoded in its reference, plus aggregate
+account effects, uniqueness and the ledger net. A separate tenant has its own accounts, posting and
+entries. Both tenant contexts must see their own data and none of the other tenant's rows in those
+three tables. Warmup effects count only toward reconciliation.

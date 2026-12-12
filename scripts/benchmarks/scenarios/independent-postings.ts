@@ -33,30 +33,26 @@ export default {
     const tenantId = await createTenant(`independent-${namespace}`);
     const canary = await createTenant(`independent-canary-${namespace}`);
     const currency = 'USD';
-    await services.assets.create({ tenantId, code: currency, scale: 2 });
-    const { id: ledgerId } = await services.ledgers.create({
-      tenantId,
-      name: 'Independent posting pairs',
-    });
     const amount = BigInt((seed % 347) + 1);
-    const pairs: Pair[] = [];
-
-    for (let worker = 0; worker < concurrency; worker++) {
+    const createLedger = async (tenantId: string, name: string) => {
+      await services.assets.create({ tenantId, code: currency, scale: 2 });
+      return (await services.ledgers.create({ tenantId, name })).id;
+    };
+    const createPair = async (tenantId: string, ledgerId: string, name: string): Promise<Pair> => {
       const account = (side: AccountSide) =>
         services.accounts.create({
           tenantId,
           ledgerId,
           currency,
-          name: `Worker ${worker} ${side}`,
+          name: `${name} ${side}`,
           side,
           overdraftPolicy: 'DISALLOW',
         });
       const { id: debit } = await account(AccountSide.DEBIT);
       const { id: credit } = await account(AccountSide.CREDIT);
-      pairs.push({ debit, credit, postings: 0 });
-    }
-
-    const post = (pair: Pair, reference: string) =>
+      return { debit, credit, postings: 0 };
+    };
+    const post = (tenantId: string, ledgerId: string, pair: Pair, reference: string) =>
       services.transactions.create({
         tenantId,
         ledgerId,
@@ -68,12 +64,22 @@ export default {
         ],
       });
 
+    const ledgerId = await createLedger(tenantId, 'Independent posting pairs');
+    const pairs: Pair[] = [];
+    for (let worker = 0; worker < concurrency; worker++) {
+      pairs.push(await createPair(tenantId, ledgerId, `Worker ${worker}`));
+    }
+    const canaryLedger = await createLedger(canary, 'Isolation canary');
+    const canaryPair = await createPair(canary, canaryLedger, 'Canary');
+    const canaryPosting = await post(canary, canaryLedger, canaryPair, `${namespace}-canary`);
+    if (!canaryPosting.created) throw new Error('Canary posting was not created');
+
     let duplicateReplays = 0;
     if (smoke) {
       const pair = pairs[0];
       const reference = `${namespace}-replay-smoke`;
-      const first = await post(pair, reference);
-      const replay = await post(pair, reference);
+      const first = await post(tenantId, ledgerId, pair, reference);
+      const replay = await post(tenantId, ledgerId, pair, reference);
       if (!first.created || replay.created || first.transactionId !== replay.transactionId) {
         throw new Error('Independent posting replay failed');
       }
@@ -82,8 +88,10 @@ export default {
     }
 
     const initialPostings = smoke ? 1 : 0;
-    let active = 0;
-    let maxInFlight = 0;
+    const callers = {
+      warmup: { active: 0, peak: 0 },
+      measurement: { active: 0, peak: 0 },
+    };
     const scenarioCounts: Record<string, number> = {
       duplicateReplaysOutsideTiming: duplicateReplays,
     };
@@ -91,24 +99,31 @@ export default {
     return {
       dataCounts: {
         tenants: 2,
-        assets: 1,
-        ledgers: 1,
-        accounts: pairs.length * 2,
+        assets: 2,
+        ledgers: 2,
+        accounts: (pairs.length + 1) * 2,
+        canaryPostings: 1,
         exclusivePairs: pairs.length,
         initialPostings,
       },
       scenarioCounts,
       async run(operation) {
         const pair = pairs[operation.worker];
-        active++;
-        maxInFlight = Math.max(maxInFlight, active);
+        const phase = callers[operation.phase];
+        phase.active++;
+        phase.peak = Math.max(phase.peak, phase.active);
         try {
-          const { created } = await post(pair, postingReference(namespace, operation));
+          const { created } = await post(
+            tenantId,
+            ledgerId,
+            pair,
+            postingReference(namespace, operation),
+          );
           if (!created) throw new Error('Independent posting reference unexpectedly replayed');
           pair.postings++;
           return { kind: 'success', committed: 1 };
         } finally {
-          active--;
+          phase.active--;
         }
       },
       async verify(warmup, measurement) {
@@ -119,46 +134,96 @@ export default {
               postings: number;
               references: number;
               balanced: number;
+              exact: number;
               entries: number;
               net: string;
             }[]
-          >(`
-            with per_posting as (
+          >(
+            `
+            with pairs as (
+              select ordinal - 1 as worker, (pair->>'debit')::uuid as debit,
+                (pair->>'credit')::uuid as credit
+              from jsonb_array_elements($2::jsonb) with ordinality as p(pair, ordinal)
+            ), per_posting as (
               select t.id, t.reference, count(e.id)::int as entries,
-                coalesce(sum(e.signed_amount_minor), 0) as net
-              from transactions t left join entries e on e.transaction_id = t.id
+                coalesce(sum(e.signed_amount_minor), 0) as net,
+                count(*) filter (where e.account_id = p.debit and e.signed_amount_minor = $3::bigint) as debits,
+                count(*) filter (where e.account_id = p.credit and e.signed_amount_minor = -$3::bigint) as credits
+              from transactions t
+              left join pairs p on p.worker = case
+                when $4::boolean and t.reference = $1 || '-replay-smoke' then 0
+                when left(t.reference, length($1) + 1) = $1 || '-'
+                  and substr(t.reference, length($1) + 2) ~ '^(warmup|measurement)-w[0-9]{1,3}-[0-9]+$'
+                then substring(t.reference from '-w([0-9]{1,3})-[0-9]+$')::int
+              end
+              left join entries e on e.transaction_id = t.id
               group by t.id
             )
             select count(*)::int as postings, count(distinct reference)::int as references,
               count(*) filter (where entries = 2 and net = 0)::int as balanced,
+              count(*) filter (where entries = 2 and debits = 1 and credits = 1)::int as exact,
               coalesce(sum(entries), 0)::int as entries, coalesce(sum(net), 0)::text as net
             from per_posting
-          `);
+          `,
+            [namespace, JSON.stringify(pairs), amount.toString(), smoke],
+          );
           const rows = await tx.unsafe<AccountRow[]>(`
             select a.id, a.balance_minor::text as balance, count(e.id)::int as entries
             from accounts a left join entries e on e.account_id = a.id group by a.id
           `);
           return { totals, rows };
         });
-        const [foreign] = await reconcile(canary, (tx) =>
-          tx.unsafe<{ count: number }[]>('select count(*)::int as count from transactions'),
-        );
+        const visibility = (viewer: string, foreign: string) =>
+          reconcile(viewer, (tx) =>
+            tx.unsafe<
+              {
+                accounts: number;
+                postings: number;
+                entries: number;
+                foreignVisible: boolean;
+              }[]
+            >(
+              `
+            select (select count(*)::int from accounts) as accounts,
+              (select count(*)::int from transactions) as postings,
+              (select count(*)::int from entries) as entries,
+              exists (
+                select from accounts where tenant_id = $1
+                union all select from transactions where tenant_id = $1
+                union all select from entries where tenant_id = $1
+              ) as "foreignVisible"
+          `,
+              [foreign],
+            ),
+          );
+        const [workloadView] = await visibility(tenantId, canary);
+        const [canaryView] = await visibility(canary, tenantId);
         Object.assign(scenarioCounts, {
           measuredEntries: 2 * measurement.committed,
           warmupEntries: 2 * warmup.committed,
           persistedEntries: persisted.totals?.entries ?? 0,
-          maxInFlight,
+          warmupMaxInFlightCallers: callers.warmup.peak,
+          measurementMaxInFlightCallers: callers.measurement.peak,
         });
         return {
           posted: measurement.committed > 0 && persisted.totals?.postings === expected,
           entryCount: persisted.totals?.entries === 2 * expected,
           uniqueReferences: persisted.totals?.references === expected,
           balancedPostings: persisted.totals?.balanced === expected,
+          exactPostingEntries: persisted.totals?.exact === expected,
           trialBalance: persisted.totals?.net === '0',
           accountEffects: checkPairs(pairs, persisted.rows, amount),
-          tenantIsolation: foreign?.count === 0,
+          tenantIsolation:
+            workloadView?.foreignVisible === false &&
+            workloadView.accounts === pairs.length * 2 &&
+            workloadView.postings === expected &&
+            workloadView.entries === expected * 2 &&
+            canaryView?.foreignVisible === false &&
+            canaryView.accounts === 2 &&
+            canaryView.postings === 1 &&
+            canaryView.entries === 2,
           replay: !smoke || duplicateReplays === 1,
-          concurrency: !smoke || maxInFlight >= Math.min(concurrency, 2),
+          measurementCallerOverlap: !smoke || callers.measurement.peak === concurrency,
         };
       },
       async cleanup() {
