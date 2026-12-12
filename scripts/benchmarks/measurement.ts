@@ -8,12 +8,14 @@ export type Operation = {
 };
 
 export type Outcome = {
-  kind: 'success' | 'expectedReject';
   committed?: number;
   retries?: number;
-};
+} & (
+  | { kind: 'success' | 'expectedReject' }
+  | { kind: 'unexpected'; cause: unknown; partial?: boolean }
+);
 
-type OutcomeKind = Outcome['kind'] | 'unexpected';
+type OutcomeKind = Outcome['kind'];
 
 const makeHistograms = () => ({
   success: new Latencies(),
@@ -79,6 +81,9 @@ export class BenchmarkFailure extends Error {
       | 'databaseNotFresh'
       | 'rlsInactive'
       | 'tenantNotCreated'
+      | 'contentionPoolTooSmall'
+      | 'contentionAccountMissing'
+      | 'contentionNotObserved'
       | 'lockSampleUnavailable'
       | 'databaseStatsUnavailable',
   ) {
@@ -173,6 +178,11 @@ export async function measure({
   let sequence = 0;
   let committed = 0;
   let retries = 0;
+  let partialOperations = 0;
+  const recordError = (error: unknown) => {
+    const kind = classifyUnexpected(error);
+    errorCounts[kind] = (errorCounts[kind] ?? 0) + 1;
+  };
   const start = now();
 
   await Promise.all(
@@ -185,10 +195,13 @@ export async function measure({
           histogram[outcome.kind].record(now() - began);
           committed += outcome.committed ?? 0;
           retries += outcome.retries ?? 0;
+          if (outcome.kind === 'unexpected') {
+            recordError(outcome.cause);
+            if (outcome.partial) partialOperations++;
+          }
         } catch (error) {
           histogram.unexpected.record(now() - began);
-          const kind = classifyUnexpected(error);
-          errorCounts[kind] = (errorCounts[kind] ?? 0) + 1;
+          recordError(error);
         }
       }
     }),
@@ -204,6 +217,7 @@ export async function measure({
     logicalOperations: sequence,
     committed,
     retries,
+    partialOperations,
     successRate: sequence ? success.samples / sequence : null,
     logicalOperationsPerSecond: wallMs ? (sequence * 1_000) / wallMs : 0,
     committedPerSecond: wallMs ? (committed * 1_000) / wallMs : 0,
