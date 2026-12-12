@@ -112,7 +112,7 @@ async function main(args: string[]) {
           stage = 'measurement';
           const warmup = await measureWithDrain({
             ...input,
-            durationMs: options.warmup * 1000,
+            durationMs: fixture.skipWarmup ? 0 : options.warmup * 1000,
             phase: 'warmup',
           });
           const before = await ready.stats();
@@ -122,6 +122,7 @@ async function main(args: string[]) {
           const measurement = await measureWithDrain({
             ...input,
             durationMs: options.duration * 1000,
+            maxOperations: fixture.measurementLimit ?? input.maxOperations,
             phase: 'measurement',
           }).finally(() => {
             void stopSampling();
