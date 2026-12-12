@@ -147,6 +147,7 @@ async function main(args: string[]) {
             !controller.signal.aborted;
           trial = {
             ...trial,
+            scenarioCounts: fixture.scenarioCounts,
             verification,
             passed: verified,
             metrics: {
