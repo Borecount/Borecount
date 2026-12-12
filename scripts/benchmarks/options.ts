@@ -12,6 +12,9 @@ export type Options = {
   poolSize: number;
   output?: string;
   smoke: boolean;
+  history: number;
+  historyLayout: 'spread' | 'deep';
+  grantHistory: 'none' | 'baseline' | 'deep' | 'wide';
 };
 
 const integer = (name: string, value: string, min: number, max: number): number => {
@@ -35,6 +38,9 @@ export function parseOptions(args: string[]) {
       'pool-size': { type: 'string' },
       output: { type: 'string' },
       smoke: { type: 'boolean' },
+      history: { type: 'string' },
+      'history-layout': { type: 'string' },
+      'grant-history': { type: 'string' },
       cleanup: { type: 'string' },
       help: { type: 'boolean', short: 'h' },
     },
@@ -50,7 +56,23 @@ export function parseOptions(args: string[]) {
     throw new Error('--concurrency values must be unique');
   }
   if (values.output === '') throw new Error('--output requires a file path');
+  const history = integer('history', values.history ?? '0', 0, 1000000);
+  const historyLayout = values['history-layout'] ?? 'spread';
+  const grantHistory = values['grant-history'] ?? 'none';
+  if (historyLayout !== 'spread' && historyLayout !== 'deep')
+    throw new Error('Unsupported history layout');
+  if (
+    grantHistory !== 'none' &&
+    grantHistory !== 'baseline' &&
+    grantHistory !== 'deep' &&
+    grantHistory !== 'wide'
+  ) {
+    throw new Error('Unsupported grant history');
+  }
   const options: Options = {
+    history,
+    historyLayout,
+    grantHistory,
     scenario: values.scenario ?? 'smoke-posting',
     concurrency,
     duration: integer('duration', values.duration ?? (smoke ? '1' : '60'), 1, 3600),

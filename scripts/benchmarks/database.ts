@@ -340,6 +340,38 @@ export async function provision(
         if (!row) throw new BenchmarkFailure('lockSampleUnavailable');
         return row.waiting;
       },
+      historyDiskAvailable: async () => {
+        const output = await runDocker([
+          'exec',
+          container.Id,
+          'df',
+          '-Pk',
+          '/var/lib/postgresql/data',
+        ]);
+        const blocks = Number(output.split('\n').at(-1)?.trim().split(/\s+/)[3]);
+        if (!Number.isSafeInteger(blocks) || blocks < 1)
+          throw new Error('Cannot verify history disk space');
+        return blocks * 1024;
+      },
+      analyzeHistory: async () => {
+        await admin`analyze`;
+      },
+      historySizes: async () => {
+        const tables = await admin<{ table: string; heapBytes: string; indexBytes: string }[]>`
+          select relname as "table", pg_table_size(relid)::text as "heapBytes",
+            pg_indexes_size(relid)::text as "indexBytes"
+          from pg_stat_user_tables where schemaname = 'public' order by relname
+        `;
+        return Object.fromEntries(
+          tables.map((row) => [
+            row.table,
+            {
+              tableBytes: Number(row.heapBytes),
+              indexBytes: Number(row.indexBytes),
+            },
+          ]),
+        );
+      },
       stats: async () => {
         const [stats] = await admin<{ deadlocks: number; bytes: string }[]>`
           select deadlocks::int as deadlocks, pg_database_size(current_database())::text as bytes

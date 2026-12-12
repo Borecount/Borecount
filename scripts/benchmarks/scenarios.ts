@@ -1,6 +1,7 @@
 import { readdir } from 'node:fs/promises';
 import type { TransactionSql } from 'postgres';
 import type { BenchmarkDatabase } from './database';
+import type { seedHistory } from './fixtures/history';
 import type { Operation, Outcome, PhaseResult } from './measurement';
 
 export type ScenarioContext = Pick<
@@ -12,6 +13,7 @@ export type ScenarioContext = Pick<
   seed: number;
   concurrency: number;
   smoke: boolean;
+  historyFixture?: Awaited<ReturnType<typeof seedHistory>>;
 };
 
 type Counts = Record<string, number>;

@@ -1,10 +1,11 @@
 import { open } from 'node:fs/promises';
 import { arch, cpus, platform, release, totalmem } from 'node:os';
 import { cleanup, guardEnvironment, localDocker, newProject, provision } from './database';
+import { HistoryFixtureError, seedHistory } from './fixtures/history';
 import { sampleLockWaiters } from './lock-samples';
 import { classifyUnexpected, DrainTimeout, measureWithDrain } from './measurement';
 import { parseOptions } from './options';
-import { listScenarios, loadScenario, readTenant } from './scenarios';
+import { listScenarios, loadScenario, readTenant, type ScenarioContext } from './scenarios';
 
 function git(args: string[]) {
   const result = Bun.spawnSync(['git', ...args], { stderr: 'ignore' });
@@ -33,6 +34,9 @@ async function main(args: string[]) {
 --output <path>         New JSON file; default: standard output
 --smoke                 Defaults to 1 worker, 1s, no warmup, 1 trial, up to 8 operations per phase
 --cleanup <project>     Remove one verified benchmark container and its owned volume
+--history <postings>    Optional committed fixture, up to 1000000 (default 0)
+--history-layout <name> spread (default) or deep
+--grant-history <name>   none (default), baseline, deep or wide
 --help`);
     return 0;
   }
@@ -92,16 +96,40 @@ async function main(args: string[]) {
           database = await provision(docker, project, options.poolSize, controller.signal);
           stage = 'fixture-setup';
           const ready = database;
-          fixture = await scenario.setup({
+          const context: ScenarioContext = {
             services: ready.services,
             observeAccountContention: ready.observeAccountContention,
             createTenant: ready.createTenant,
-            reconcile: (tenantId, query) => readTenant(ready, tenantId, query),
+            reconcile: <T>(tenantId: string, query: Parameters<typeof readTenant<T>>[2]) =>
+              readTenant(ready, tenantId, query),
             namespace: `${options.seed}-${concurrency}-${repetition}`,
             concurrency,
             seed: options.seed,
             smoke: options.smoke,
-          });
+          };
+          if (options.history || options.grantHistory !== 'none') {
+            stage = 'history-seed';
+            const available = await ready.historyDiskAvailable().catch(() => {
+              throw new HistoryFixtureError('historyDiskPreflight');
+            });
+            if (available < Math.max(256 * 1024 ** 2, options.history * 8192)) {
+              throw new HistoryFixtureError('historyDiskCapacity');
+            }
+            const started = performance.now();
+            const historyFixture = await seedHistory(context, options, controller.signal);
+            context.historyFixture = historyFixture;
+            trial.history = {
+              strategy: 'committed-public-services',
+              counts: historyFixture.counts,
+              availableBytesBefore: available,
+              seedMs: performance.now() - started,
+              initialSizes: await ready.historySizes(),
+            };
+            stage = 'fixture-setup';
+          }
+          fixture = await scenario.setup(context);
+          stage = 'analyze';
+          await ready.analyzeHistory();
           const input = {
             concurrency,
             signal: controller.signal,
@@ -142,6 +170,11 @@ async function main(args: string[]) {
           const after = await ready.stats();
           stage = 'reconciliation';
           const verification = await fixture.verify(warmup, measurement);
+          if (trial.history)
+            trial.history = {
+              ...(trial.history as object),
+              finalSizes: await ready.historySizes(),
+            };
           verified =
             Object.values(verification).every(Boolean) &&
             !warmup.outcomes.unexpected.samples &&
@@ -172,7 +205,11 @@ async function main(args: string[]) {
         } catch (error) {
           drainTimedOut = error instanceof DrainTimeout;
           if (drainTimedOut) stop();
-          const code = drainTimedOut ? 'drainTimeout' : classifyUnexpected(error);
+          const code = drainTimedOut
+            ? 'drainTimeout'
+            : error instanceof HistoryFixtureError
+              ? error.code
+              : classifyUnexpected(error);
           trial.failedStage = stage;
           trial.failureCode = code;
           console.error(`Benchmark trial failed during ${stage} (${code})`);
