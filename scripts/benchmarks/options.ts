@@ -14,7 +14,7 @@ export type Options = {
   smoke: boolean;
   history: number;
   historyLayout: 'spread' | 'deep';
-  grantHistory: 'none' | 'deep' | 'wide';
+  grantHistory: 'none' | 'baseline' | 'deep' | 'wide';
 };
 
 const integer = (name: string, value: string, min: number, max: number): number => {
@@ -61,7 +61,12 @@ export function parseOptions(args: string[]) {
   const grantHistory = values['grant-history'] ?? 'none';
   if (historyLayout !== 'spread' && historyLayout !== 'deep')
     throw new Error('Unsupported history layout');
-  if (grantHistory !== 'none' && grantHistory !== 'deep' && grantHistory !== 'wide') {
+  if (
+    grantHistory !== 'none' &&
+    grantHistory !== 'baseline' &&
+    grantHistory !== 'deep' &&
+    grantHistory !== 'wide'
+  ) {
     throw new Error('Unsupported grant history');
   }
   const options: Options = {

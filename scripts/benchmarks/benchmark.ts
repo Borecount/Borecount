@@ -1,7 +1,7 @@
 import { open } from 'node:fs/promises';
 import { arch, cpus, platform, release, totalmem } from 'node:os';
 import { cleanup, guardEnvironment, localDocker, newProject, provision } from './database';
-import { seedHistory } from './fixtures/history';
+import { HistoryFixtureError, seedHistory } from './fixtures/history';
 import { sampleLockWaiters } from './lock-samples';
 import { classifyUnexpected, DrainTimeout, measureWithDrain } from './measurement';
 import { parseOptions } from './options';
@@ -36,7 +36,7 @@ async function main(args: string[]) {
 --cleanup <project>     Remove one verified benchmark container and its owned volume
 --history <postings>    Optional committed fixture, up to 1000000 (default 0)
 --history-layout <name> spread (default) or deep
---grant-history <name>   none (default), deep or wide
+--grant-history <name>   none (default), baseline, deep or wide
 --help`);
     return 0;
   }
@@ -109,24 +109,27 @@ async function main(args: string[]) {
           };
           if (options.history || options.grantHistory !== 'none') {
             stage = 'history-seed';
-            const available = await ready.historyDiskAvailable();
+            const available = await ready.historyDiskAvailable().catch(() => {
+              throw new HistoryFixtureError('historyDiskPreflight');
+            });
             if (available < Math.max(256 * 1024 ** 2, options.history * 8192)) {
-              throw new Error('Insufficient benchmark database disk space');
+              throw new HistoryFixtureError('historyDiskCapacity');
             }
             const started = performance.now();
             const historyFixture = await seedHistory(context, options, controller.signal);
             context.historyFixture = historyFixture;
-            await ready.analyzeHistory();
             trial.history = {
               strategy: 'committed-public-services',
               counts: historyFixture.counts,
               availableBytesBefore: available,
-              seedAndAnalyzeMs: performance.now() - started,
+              seedMs: performance.now() - started,
               initialSizes: await ready.historySizes(),
             };
             stage = 'fixture-setup';
           }
           fixture = await scenario.setup(context);
+          stage = 'analyze';
+          await ready.analyzeHistory();
           const input = {
             concurrency,
             signal: controller.signal,
@@ -202,7 +205,11 @@ async function main(args: string[]) {
         } catch (error) {
           drainTimedOut = error instanceof DrainTimeout;
           if (drainTimedOut) stop();
-          const code = drainTimedOut ? 'drainTimeout' : classifyUnexpected(error);
+          const code = drainTimedOut
+            ? 'drainTimeout'
+            : error instanceof HistoryFixtureError
+              ? error.code
+              : classifyUnexpected(error);
           trial.failedStage = stage;
           trial.failureCode = code;
           console.error(`Benchmark trial failed during ${stage} (${code})`);
