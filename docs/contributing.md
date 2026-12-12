@@ -57,9 +57,18 @@ Record the prerequisite PR, exact base SHA, and checks in the PR and handoff. Ea
 Keep the child draft while its dependencies are unmerged. Never merge it into the harness branch.
 
 **Limit dependencies.** With multiple unmerged prerequisites, prefer independent ready work or wait
-until only one prerequisite remains unmerged. Use an integration branch only with explicit approval,
-clear ownership, and an understood diff. Never silently combine unrelated changes. Default to three
-unmerged PRs along a chain. A conflict or unstable contract pauses that chain only.
+until only one prerequisite remains unmerged. Default to three unmerged PRs along a chain. A conflict
+or unstable contract pauses that chain only.
+
+**Use an approved integration base.** A temporary integration branch can serve as the base of a draft
+child PR without a PR of its own. Get explicit approval and name the branch owner. Combine only the
+published heads of the required, stable prerequisite PRs in **In Review** with green CI. Inspect the
+combined diff against main and verify the exact combined commit with the applicable
+`AGENTS.md` gates, including `bun run contract:verify` before publishing. Record the prerequisite PRs
+and SHAs, the combined diff, the integration base SHA, and the check results in the child PR and
+handoff. Check GitHub CI on the draft child. Revalidate and record the combined base after every
+update. Keep the integration branch until all children have been retargeted. Never merge the
+integration branch into main or merge a child into the integration branch.
 
 **Isolate work.** Inspect status before editing and use separate worktrees for simultaneous changes.
 Use separate disposable database targets and ports for concurrent database suites, or run suites
@@ -75,13 +84,19 @@ ensure every dependency has landed before retargeting a child to main. Fetch mai
 `git log origin/main..HEAD` and `git diff origin/main...HEAD`. After a squash merge, old prerequisite
 commits can remain in the child's ancestry and the three-dot diff can still show their changes.
 Prefer a clean, non-rewriting merge of `origin/main` into the child if it yields a child-only diff.
-If that cannot be done safely, pause the chain and get explicit authorization for `rebase --onto` or
-cherry-picking onto a fresh branch, and for any needed `--force-with-lease`. Never force-push, rebase,
-or amend without explicit permission. Preserve the existing review and its comments when possible.
+Inspect the log again after synchronization. If old prerequisite commits or temporary integration
+commits still appear, record **Squash and merge** as the required final merge method in the PR and
+handoff. A merge commit would bring those commits into main, and a rebase merge can replay them.
+Review the squash commit message for child-only scope. If squash is unavailable or the child-only
+diff cannot be verified, pause the chain and get explicit authorization for `rebase --onto` or
+cherry-picking onto a fresh branch, and for any needed `--force-with-lease`. Before using another
+merge method after authorized cleanup, verify that the log and diff contain only child changes.
+Preserve existing review comments when possible. See [GitHub merge methods](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/merging-a-pull-request).
 
 Retarget the existing PR to main only after checking the child-only diff locally, then confirm the
-GitHub **Files changed** diff and rerun affected local gates. Require fresh green GitHub CI and fresh
-human approval of the final head/base before the human merges. Prior approvals provide review history.
+GitHub **Files changed** diff and rerun affected local gates. Once CI is green on the final head/base,
+mark the PR **Ready for review** (for example, with `gh pr ready <number>`). Obtain fresh human
+approval of that head/base before the human merges. Prior approvals provide review history.
 If changing the base alone leaves CI on the old base, trigger a fresh supported PR event on the same
 PR, such as a head update after retargeting or reopening it. Verify the resulting run against the
 final target. GitHub's [pull request event documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request)

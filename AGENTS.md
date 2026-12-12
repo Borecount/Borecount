@@ -81,15 +81,20 @@ The reference API demo host lives in a separate repository.
   prerequisite PR in **In Review** with a stable contract. Record the prerequisite PR and exact base
   SHA. Open a draft PR against that branch and keep it draft until it can target main.
 - Keep Linear `blockedBy` links as merge dependencies. With multiple unmerged prerequisites, prefer
-  independent ready work, wait until all but one merge, or use an explicitly approved integration
-  branch with clear ownership and diff. Default to at most three unmerged PRs along any chain.
+  independent ready work or wait until all but one merge. As an explicit exception, a published,
+  tested integration branch may base a draft child PR without an integration PR. This requires
+  approval, a named owner, and a recorded diff, prerequisite SHAs, and verification of the exact
+  combined base. Default to at most three unmerged PRs along any chain.
   Pause only the affected chain on conflicts or unstable contracts and continue other eligible work.
 - Use separate worktrees for simultaneous changes. Isolate concurrent database suites with separate
   disposable databases and ports, or serialize suites sharing a reset target.
 - Synchronize children after parent review updates with a clean, non-rewriting merge. Rerun affected
   checks and update the recorded base SHA and evidence. Keep parent branches until all descendants
-  have been retargeted. Once all prerequisites land, verify the child-only diff, including after
-  squash merges, then retarget the existing PR to main. See the [stacked PR procedure](docs/contributing.md#stacked-pull-requests).
+  have been retargeted. Once all prerequisites land, verify the child-only diff, retarget the
+  existing PR to main, and mark it **Ready for review** after fresh CI passes. If obsolete
+  prerequisite or integration commits remain in its ancestry, the human must use **Squash and merge**
+  or approve history cleanup before another merge method can be considered. See the
+  [stacked PR procedure](docs/contributing.md#stacked-pull-requests).
 - Move Linear work from **Todo** to **In Progress** when starting, then to **In Review** after
   implementation, applicable checks, and PR creation. **In Review** means implementation-ready.
   **Done** requires a human-approved merge into main and required verification. Fresh human approval
