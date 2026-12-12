@@ -13,10 +13,10 @@ A spread fixture cycles uniformly through seeded debit accounts. A deep fixture 
 account. Grant balance uses the fixture's single grant-enabled wallet, with the selected lot
 distribution. Warmup exercises the same reads as measurement. No cold-cache claim is made.
 
-Current balance queries the committed projection at a fixed boundary after the most recent
-effective posting, and verifies posted, reserved and available values. Balance-as-of uses the
+Current balance times the public account lookup and verifies its current posted projection.
+Balance-as-of verifies posted, reserved and available values at the
 midpoint of each account's seeded postings. It uses effective timestamps, and a fixed instant
-does not create a shared snapshot across calls. Grant balance checks current remaining capacity.
+does not create a shared snapshot across calls. Grant balance checks current remaining capacity and can run with only `--grant-history`.
 Statement timing covers the first 50-item page in a window of at most 120 posted movements.
-Cursor traversal and reconciliation are outside timing. Verification includes a foreign tenant
+Cursor traversal and reconciliation are outside timing. Movement IDs must be unique and their source IDs must match the ordered seeded postings exactly. Verification includes a foreign tenant
 control and checks that persisted history counts did not change.
