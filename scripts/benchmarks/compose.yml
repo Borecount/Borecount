@@ -1,0 +1,25 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    network_mode: bridge
+    environment:
+      POSTGRES_DB: borecount_benchmark
+      POSTGRES_USER: benchmark_admin
+      POSTGRES_PASSWORD: ${BORECOUNT_BENCHMARK_PASSWORD:?benchmark password required}
+      TZ: UTC
+    labels:
+      org.borecount.benchmark: ${BORECOUNT_BENCHMARK_ID:?benchmark identity required}
+    ports:
+      - "127.0.0.1::5432"
+    volumes:
+      - data:/var/lib/postgresql/data
+    command:
+      - postgres
+      - -c
+      - borecount.benchmark_id=${BORECOUNT_BENCHMARK_ID}
+      - -c
+      - max_connections=220
+volumes:
+  data:
+    labels:
+      org.borecount.benchmark: ${BORECOUNT_BENCHMARK_ID}
