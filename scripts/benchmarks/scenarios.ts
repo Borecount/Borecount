@@ -24,6 +24,7 @@ export type ScenarioTrial = {
   scenarioCounts?: Counts;
   measurementLimit?: number;
   skipWarmup?: boolean;
+  readOnly?: true;
   stepNames?: readonly string[];
   run(operation: Operation): Promise<Outcome>;
   verify(warmup: PhaseResult, measured: PhaseResult): Promise<Verification>;

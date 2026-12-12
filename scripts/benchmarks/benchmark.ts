@@ -195,10 +195,11 @@ async function main(args: string[]) {
             },
           };
           const reservationRate = fixture.scenarioCounts?.committedReservationsPerSecond;
-          const throughput =
-            reservationRate === undefined
-              ? `${measurement.committedPerSecond.toFixed(1)} committed postings/s`
-              : `${reservationRate.toFixed(1)} committed reservations/s`;
+          let throughput = `${measurement.committedPerSecond.toFixed(1)} committed postings/s`;
+          if (fixture.readOnly)
+            throughput = `${measurement.logicalOperationsPerSecond.toFixed(1)} reads/s`;
+          if (reservationRate !== undefined)
+            throughput = `${reservationRate.toFixed(1)} committed reservations/s`;
           console.error(
             `${options.scenario} workers=${concurrency} repetition=${repetition}: ${verified ? 'verified' : 'failed'}, ${throughput}`,
           );
