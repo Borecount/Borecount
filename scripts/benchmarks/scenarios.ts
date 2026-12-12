@@ -3,7 +3,10 @@ import type { TransactionSql } from 'postgres';
 import type { BenchmarkDatabase } from './database';
 import type { Operation, Outcome, PhaseResult } from './measurement';
 
-export type ScenarioContext = Pick<BenchmarkDatabase, 'services' | 'createTenant'> & {
+export type ScenarioContext = Pick<
+  BenchmarkDatabase,
+  'services' | 'createTenant' | 'observeAccountContention'
+> & {
   reconcile<T>(tenantId: string, query: (tx: TransactionSql) => Promise<T>): Promise<T>;
   namespace: string;
   seed: number;

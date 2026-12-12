@@ -94,6 +94,7 @@ async function main(args: string[]) {
           const ready = database;
           fixture = await scenario.setup({
             services: ready.services,
+            observeAccountContention: ready.observeAccountContention,
             createTenant: ready.createTenant,
             reconcile: (tenantId, query) => readTenant(ready, tenantId, query),
             namespace: `${options.seed}-${concurrency}-${repetition}`,
@@ -115,6 +116,12 @@ async function main(args: string[]) {
             durationMs: options.warmup * 1000,
             phase: 'warmup',
           });
+          Object.assign(trial, {
+            dataCounts: fixture.dataCounts,
+            postgres: ready.identity,
+            container: ready.isolation,
+            warmup,
+          });
           const before = await ready.stats();
           const cpu = process.cpuUsage();
           const rssBefore = process.memoryUsage.rss();
@@ -126,6 +133,7 @@ async function main(args: string[]) {
           }).finally(() => {
             void stopSampling();
           });
+          trial.measurement = measurement;
           const measuredCpu = process.cpuUsage(cpu);
           const rssAfter = process.memoryUsage.rss();
           const lockWaitSamples = await stopSampling();
@@ -139,11 +147,6 @@ async function main(args: string[]) {
             !controller.signal.aborted;
           trial = {
             ...trial,
-            dataCounts: fixture.dataCounts,
-            postgres: ready.identity,
-            container: ready.isolation,
-            warmup,
-            measurement,
             verification,
             passed: verified,
             metrics: {
