@@ -94,6 +94,7 @@ async function main(args: string[]) {
           const ready = database;
           fixture = await scenario.setup({
             services: ready.services,
+            observeAccountContention: ready.observeAccountContention,
             createTenant: ready.createTenant,
             reconcile: (tenantId, query) => readTenant(ready, tenantId, query),
             namespace: `${options.seed}-${concurrency}-${repetition}`,
@@ -115,6 +116,12 @@ async function main(args: string[]) {
             durationMs: fixture.skipWarmup ? 0 : options.warmup * 1000,
             phase: 'warmup',
           });
+          Object.assign(trial, {
+            dataCounts: fixture.dataCounts,
+            postgres: ready.identity,
+            container: ready.isolation,
+            warmup,
+          });
           const before = await ready.stats();
           const cpu = process.cpuUsage();
           const rssBefore = process.memoryUsage.rss();
@@ -127,6 +134,8 @@ async function main(args: string[]) {
           }).finally(() => {
             void stopSampling();
           });
+          trial.measurement = measurement;
+          trial.scenarioCounts = fixture.scenarioCounts;
           const measuredCpu = process.cpuUsage(cpu);
           const rssAfter = process.memoryUsage.rss();
           const lockWaitSamples = await stopSampling();
@@ -140,12 +149,6 @@ async function main(args: string[]) {
             !controller.signal.aborted;
           trial = {
             ...trial,
-            dataCounts: fixture.dataCounts,
-            scenarioCounts: fixture.scenarioCounts,
-            postgres: ready.identity,
-            container: ready.isolation,
-            warmup,
-            measurement,
             verification,
             passed: verified,
             metrics: {
@@ -158,8 +161,13 @@ async function main(args: string[]) {
               runnerRssBytes: { before: rssBefore, after: rssAfter },
             },
           };
+          const reservationRate = fixture.scenarioCounts?.committedReservationsPerSecond;
+          const throughput =
+            reservationRate === undefined
+              ? `${measurement.committedPerSecond.toFixed(1)} committed postings/s`
+              : `${reservationRate.toFixed(1)} committed reservations/s`;
           console.error(
-            `${options.scenario} workers=${concurrency} repetition=${repetition}: ${verified ? 'verified' : 'failed'}, ${measurement.committedPerSecond.toFixed(1)} committed/s`,
+            `${options.scenario} workers=${concurrency} repetition=${repetition}: ${verified ? 'verified' : 'failed'}, ${throughput}`,
           );
         } catch (error) {
           drainTimedOut = error instanceof DrainTimeout;

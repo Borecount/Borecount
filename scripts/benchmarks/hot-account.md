@@ -19,3 +19,7 @@ Only the documented overdraft policy violation counts as a capacity rejection. A
 the runner verifies exact conservation and effects, voids successful holds, and checks restored
 capacity. Untimed checks exercise concurrent identical posting and reservation references,
 changed-payload conflicts, and a distinct tenant using the same references.
+
+The reservation burst reports committed reservations and reservations per second separately
+from committed ledger postings. The replay checks require a pool of at least two connections
+and verify PostgreSQL lock overlap for each pair.

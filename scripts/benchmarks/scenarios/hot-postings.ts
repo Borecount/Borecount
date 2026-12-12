@@ -4,25 +4,25 @@ import { postingReference } from './independent-postings';
 
 export default {
   async setup(context) {
-    const { services, reconcile, createTenant, namespace, seed, concurrency } = context;
+    const { services, reconcile, namespace, seed, concurrency } = context;
     const amount = BigInt((seed % 347) + 1);
     const initial = 1_000_000_000n * amount;
-    const { tenantId, wallet, offsets, clearing, spend } = await provisionHot(
+    const { tenantId, wallet, offsets, clearing, fundingTransactionId, spend } = await provisionHot(
       context,
       'Hot postings',
       initial,
     );
-    const canary = await createTenant(`hot-canary-${namespace}`);
+    const canary = await provisionHot({ ...context, concurrency: 1 }, 'Hot postings canary', 1n);
     const effects = offsets.map(() => 0);
     const scenarioCounts: Record<string, number> = {};
 
     return {
       dataCounts: {
         tenants: 2,
-        assets: 1,
-        ledgers: 1,
-        accounts: offsets.length + 2,
-        initialPostings: 1,
+        assets: 2,
+        ledgers: 2,
+        accounts: offsets.length + 5,
+        initialPostings: 2,
         sharedWallets: 1,
         workerOffsets: concurrency,
         initialWalletMinor: Number(initial),
@@ -37,7 +37,7 @@ export default {
           effects[op.worker]++;
           return { kind: 'success', committed: 1 };
         } catch (error) {
-          if (capacityReject(error)) return { kind: 'expectedReject' };
+          if (capacityReject(error, wallet)) return { kind: 'expectedReject' };
           throw error;
         }
       },
@@ -63,9 +63,28 @@ export default {
           `);
           return { totals, rows: new Map(rows.map((row) => [row.id, row])) };
         });
-        const [foreign] = await reconcile(canary, (tx) =>
-          tx.unsafe<{ count: number }[]>('select count(*)::int as count from transactions'),
-        );
+        const visible = async (
+          viewer: string,
+          accountId: string,
+          transactionId: string,
+          expected: boolean,
+        ) => {
+          const [row] = await reconcile(viewer, (tx) =>
+            tx.unsafe<{ account: boolean; posting: boolean }[]>(
+              `
+            select exists (select from accounts where id = $1) as account,
+              exists (select from transactions where id = $2) as posting
+          `,
+              [accountId, transactionId],
+            ),
+          );
+          return row?.account === expected && row.posting === expected;
+        };
+        const tenantIsolation =
+          (await visible(tenantId, wallet, fundingTransactionId, true)) &&
+          (await visible(canary.tenantId, canary.wallet, canary.fundingTransactionId, true)) &&
+          (await visible(tenantId, canary.wallet, canary.fundingTransactionId, false)) &&
+          (await visible(canary.tenantId, wallet, fundingTransactionId, false));
         const walletState = state.rows.get(wallet);
         const depletionRejections =
           warmup.outcomes.expectedReject.samples + measurement.outcomes.expectedReject.samples;
@@ -92,7 +111,7 @@ export default {
             );
           }),
           depletion: depletionRejections === 0 || remaining < amount,
-          tenantIsolation: foreign?.count === 0,
+          tenantIsolation,
         };
       },
       async cleanup() {

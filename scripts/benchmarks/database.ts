@@ -290,6 +290,48 @@ export async function provision(
         if (!tenant) throw new BenchmarkFailure('tenantNotCreated');
         return tenant.id;
       },
+      async observeAccountContention<T>(
+        tenantId: string,
+        accountId: string,
+        start: () => Promise<T>,
+      ) {
+        if (poolSize < 2) throw new BenchmarkFailure('contentionPoolTooSmall');
+        let operations: Promise<T> | undefined;
+        let overlapped = false;
+        try {
+          await admin.begin(async (tx) => {
+            await tx.unsafe("select set_config('app.tenant_id', $1, true)", [tenantId]);
+            const locked = await tx.unsafe(
+              'select id from accounts where tenant_id = $1 and id = $2 for update',
+              [tenantId, accountId],
+            );
+            if (locked.length !== 1) throw new BenchmarkFailure('contentionAccountMissing');
+
+            // Hold the wallet lock until both runtime transactions are observed waiting.
+            operations = start();
+            const deadline = performance.now() + 3000;
+            while (!signal.aborted && performance.now() < deadline) {
+              await tx.unsafe('select pg_stat_clear_snapshot()');
+              const [row] = await tx.unsafe<{ waiting: number }[]>(
+                `select count(*)::int as waiting from pg_stat_activity
+                 where datname = current_database() and usename = $1
+                   and wait_event_type = 'Lock'`,
+                [runtimeUser],
+              );
+              if (row?.waiting === 2) {
+                overlapped = true;
+                break;
+              }
+              await Bun.sleep(20);
+            }
+          });
+        } finally {
+          // Release the blocking transaction before draining the two runtime calls.
+          await operations;
+        }
+        if (!overlapped || !operations) throw new BenchmarkFailure('contentionNotObserved');
+        return operations;
+      },
       countLockWaiters: async () => {
         const [row] = await admin<{ waiting: number }[]>`
           select count(*)::int as waiting from pg_stat_activity

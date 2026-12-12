@@ -17,16 +17,24 @@ export function burstMatches(
 
 export default {
   async setup(context) {
-    const { services, reconcile, createTenant, namespace, concurrency, smoke } = context;
+    const { services, reconcile, namespace, concurrency, smoke } = context;
     const requests = smoke ? 100 : 1000;
     const capacity = smoke ? 10 : 100;
     const initial = BigInt(capacity);
-    const { tenantId, wallet, offsets, spend } = await provisionHot(
+    const { tenantId, wallet, offsets, spend, fundingTransactionId } = await provisionHot(
       context,
       'Hot reservation burst',
       initial,
     );
-    const canary = await createTenant(`burst-canary-${namespace}`);
+    const canary = await provisionHot({ ...context, concurrency: 1 }, 'Burst canary', 2n);
+    const canaryHold = await services.holds.create(canary.spend(0, `${namespace}-canary-hold`, 1n));
+    if (
+      !canaryHold.created ||
+      canaryHold.state !== 'HELD' ||
+      canaryHold.remainingAmountMinor !== 1n
+    ) {
+      throw new Error('Canary reservation was not created');
+    }
     const accepted = new Map<string, number>();
     let gate: Promise<void> | undefined;
     const scenarioCounts: Record<string, number> = {};
@@ -46,11 +54,12 @@ export default {
     return {
       dataCounts: {
         tenants: 2,
-        assets: 1,
-        ledgers: 1,
-        accounts: concurrency + 2,
+        assets: 2,
+        ledgers: 2,
+        accounts: concurrency + 5,
         workerOffsets: concurrency,
-        initialPostings: 1,
+        initialPostings: 2,
+        initialReservations: 1,
         offeredReservations: requests,
         initialWalletMinor: capacity,
       },
@@ -72,11 +81,14 @@ export default {
           accepted.set(hold.holdId, op.worker);
           return { kind: 'success' };
         } catch (error) {
-          if (capacityReject(error)) return { kind: 'expectedReject' };
+          if (capacityReject(error, wallet)) return { kind: 'expectedReject' };
           throw error;
         }
       },
       async verify(_warmup, measurement) {
+        scenarioCounts.committedReservations = accepted.size;
+        scenarioCounts.committedReservationsPerSecond =
+          measurement.wallMs > 0 ? (accepted.size * 1000) / measurement.wallMs : 0;
         const preVoid = await readBalance();
         const state = await reconcile(tenantId, async (tx) => {
           const [totals] = await tx.unsafe<
@@ -111,11 +123,43 @@ export default {
             offsetsState: new Map(offsetsState.map((row) => [row.id, row])),
           };
         });
-        const [foreign] = await reconcile(canary, (tx) =>
-          tx.unsafe<{ visible: boolean }[]>(
-            'select exists (select from holds union all select from transactions) as visible',
-          ),
-        );
+        const visible = async (
+          viewer: string,
+          holdId: string,
+          postingId: string,
+          expected: boolean,
+        ) => {
+          const [row] = await reconcile(viewer, (tx) =>
+            tx.unsafe<
+              {
+                hold: boolean;
+                entries: number;
+                posting: boolean;
+              }[]
+            >(
+              `
+            select exists (select from holds where id = $1) as hold,
+              (select count(*)::int from hold_entries where hold_id = $1) as entries,
+              exists (select from transactions where id = $2) as posting
+          `,
+              [holdId, postingId],
+            ),
+          );
+          return (
+            row?.hold === expected && row.entries === (expected ? 2 : 0) && row.posting === expected
+          );
+        };
+        const firstHold = accepted.keys().next().value;
+        const tenantIsolation =
+          firstHold !== undefined &&
+          (await visible(tenantId, firstHold, fundingTransactionId, true)) &&
+          (await visible(canary.tenantId, canaryHold.holdId, canary.fundingTransactionId, true)) &&
+          (await visible(tenantId, canaryHold.holdId, canary.fundingTransactionId, false)) &&
+          (await visible(canary.tenantId, firstHold, fundingTransactionId, false));
+        const canaryReleased = await services.holds.void({
+          tenantId: canary.tenantId,
+          holdId: canaryHold.holdId,
+        });
         const counts = offsets.map(() => 0);
         let voids = 0;
         for (const [holdId, worker] of accepted) {
@@ -160,7 +204,8 @@ export default {
             balanceIs(afterVoid.posted, afterVoid.reserved, initial, 0n) &&
             terminal?.active === 0 &&
             terminal.restored,
-          tenantIsolation: foreign?.visible === false,
+          tenantIsolation,
+          canaryReleased: canaryReleased.voided,
           ...(await concurrentReplays(context)),
         };
       },

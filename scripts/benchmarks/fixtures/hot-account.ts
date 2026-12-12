@@ -2,8 +2,8 @@ import { AccountSide } from '@borecount/core';
 import { InvariantViolationError, OverdraftPolicyViolationError } from '@borecount/core/errors';
 import type { ScenarioContext } from '../scenarios';
 
-export function capacityReject(error: unknown) {
-  return error instanceof OverdraftPolicyViolationError;
+export function capacityReject(error: unknown, walletId: string) {
+  return error instanceof OverdraftPolicyViolationError && error.accountId === walletId;
 }
 
 export function referenceConflict(error: unknown, command: 'transaction' | 'hold') {
@@ -61,7 +61,7 @@ export async function provisionHot(
     reference,
     entries: entries.map((entry) => ({ ...entry, currency })),
   });
-  await services.transactions.create(
+  const funding = await services.transactions.create(
     command(`${namespace}-funding`, [
       { accountId: clearing.id, signedAmountMinor: initial },
       { accountId: wallet.id, signedAmountMinor: -initial },
@@ -77,6 +77,7 @@ export async function provisionHot(
     wallet: wallet.id,
     offsets,
     clearing: clearing.id,
+    fundingTransactionId: funding.transactionId,
     spend,
   };
 }
@@ -90,16 +91,19 @@ export async function concurrentReplays(context: ScenarioContext) {
   const posting = primary.spend(0, postingRef, 1n);
   const hold = primary.spend(0, holdRef, 1n);
 
-  const [first, second, foreign] = await Promise.all([
-    services.transactions.create(posting),
-    services.transactions.create(posting),
-    services.transactions.create(control.spend(0, postingRef, 1n)),
-  ]);
-  const [reserve, replay, foreignHold] = await Promise.all([
-    services.holds.create(hold),
-    services.holds.create(hold),
-    services.holds.create(control.spend(0, holdRef, 1n)),
-  ]);
+  const race = async <T>(run: () => Promise<T>) => {
+    const results = await context.observeAccountContention(primary.tenantId, primary.wallet, () =>
+      Promise.allSettled([run(), run()]),
+    );
+    return results.map((result) => {
+      if (result.status === 'rejected') throw result.reason;
+      return result.value;
+    });
+  };
+  const [first, second] = await race(() => services.transactions.create(posting));
+  const [reserve, replay] = await race(() => services.holds.create(hold));
+  const foreign = await services.transactions.create(control.spend(0, postingRef, 1n));
+  const foreignHold = await services.holds.create(control.spend(0, holdRef, 1n));
   const changedPosting = await services.transactions.create(primary.spend(0, postingRef, 2n)).then(
     () => false,
     (error) => referenceConflict(error, 'transaction'),

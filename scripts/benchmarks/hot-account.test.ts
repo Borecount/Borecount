@@ -4,11 +4,12 @@ import { balanceIs, capacityReject, referenceConflict } from './fixtures/hot-acc
 import { burstMatches } from './scenarios/hot-reservation-burst';
 
 test('only the known overdraft error counts as bounded-spend rejection', () => {
-  expect(capacityReject(new OverdraftPolicyViolationError('account', -1n))).toBe(true);
-  expect(capacityReject(new InvariantViolationError('insufficient funds'))).toBe(false);
-  expect(capacityReject(Object.assign(new Error('database connection'), { code: '40P01' }))).toBe(
-    false,
-  );
+  expect(capacityReject(new OverdraftPolicyViolationError('account', -1n), 'account')).toBe(true);
+  expect(capacityReject(new InvariantViolationError('insufficient funds'), 'account')).toBe(false);
+  expect(
+    capacityReject(Object.assign(new Error('database connection'), { code: '40P01' }), 'account'),
+  ).toBe(false);
+  expect(capacityReject(new OverdraftPolicyViolationError('other', -1n), 'account')).toBe(false);
   expect(
     referenceConflict(
       new InvariantViolationError('Unable to create hold: reference payload mismatch'),
