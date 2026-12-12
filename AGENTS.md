@@ -72,10 +72,30 @@ The reference API demo host lives in a separate repository.
   Preserve others' changes; stop and coordinate on overlapping edits instead of overwriting them.
 - Never reset, revert, delete, reformat, or stage unrelated work. Inspect staged diffs and stage only
   intended files/hunks. Rebase, amend, force-push, and shared-history rewrites need explicit permission.
-- No direct commits to main. Branch: `LL-<number>-short-description` or `codex/LL-<number>-short-description`.
-  PR title: `<ISSUE_ID> Short description`; include What, Why, How to test, Risks. Prefer <= 400 lines.
-- Before creating a branch, always fetch `origin main` with escalation first and branch from latest main.
-  Reuse the task branch for ongoing work. Never invent issue identifiers.
+- Use one issue, branch, and PR per change. Use `LL-<number>-short-description` or
+  `codex/LL-<number>-short-description` and reuse the branch for ongoing work. Never invent issue
+  identifiers or commit directly to main. Title the PR `<ISSUE_ID> Short description` and include
+  What, Why, How to test, and Risks. Prefer <= 400 lines.
+- Before creating a branch, fetch `origin main` with escalation. Branch independent work from the
+  latest `origin/main`. Dependent work may start from the published, tested head of an immediate
+  prerequisite PR in **In Review** with a stable contract. Record the prerequisite PR and exact base
+  SHA. Open a draft PR against that branch and keep it draft until it can target main.
+- Keep Linear `blockedBy` links as merge dependencies. With multiple unmerged prerequisites, prefer
+  independent ready work, wait until all but one merge, or use an explicitly approved integration
+  branch with clear ownership and diff. Default to at most three unmerged PRs along any chain.
+  Pause only the affected chain on conflicts or unstable contracts and continue other eligible work.
+- Use separate worktrees for simultaneous changes. Isolate concurrent database suites with separate
+  disposable databases and ports, or serialize suites sharing a reset target.
+- Synchronize children after parent review updates with a clean, non-rewriting merge. Rerun affected
+  checks and update the recorded base SHA and evidence. Keep parent branches until all descendants
+  have been retargeted. Once all prerequisites land, verify the child-only diff, including after
+  squash merges, then retarget the existing PR to main. See the [stacked PR procedure](docs/contributing.md#stacked-pull-requests).
+- Move Linear work from **Todo** to **In Progress** when starting, then to **In Review** after
+  implementation, applicable checks, and PR creation. **In Review** means implementation-ready.
+  **Done** requires a human-approved merge into main and required verification. Fresh human approval
+  and green CI for the final head/base are mandatory after synchronization or retargeting.
+- The designated human owns the final merge into main. No self-approval, auto-merge, bypass of
+  protections, or merging child PRs into prerequisite branches, even if GitHub permits it.
 - For prose shell arguments use file input or quoted heredocs; never inline backticks.
 - Linear is the project task tracker. Public release descriptions, versioned release notes, and
   changelog entries must not link to Linear tasks; follow the

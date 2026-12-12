@@ -34,14 +34,65 @@ The reference API demo app lives in a separate repository. This repository owns 
 
 ## Git and Linear Procedures
 
-Follow branch names, publication/privacy rules, and authorization requirements in root `AGENTS.md`.
-For a new issue branch, fetch main first and create the branch from `origin/main`; continue existing
-work on its task branch. Prepare PR prose in a file and pass it with `gh pr create --body-file`.
+Follow root [AGENTS.md](../AGENTS.md) for branch names, authorization, privacy, and verification.
+Keep one issue, branch, and PR per change. Fetch `origin main` before creating a branch and reuse
+the task branch for follow-up work. Prepare PR prose in a file and use `gh pr create --body-file`.
+Include What, Why, How to test, and Risks. Keep PRs small and map acceptance criteria to verification
+evidence. Record commands, results, and remaining gaps. Keep private issue context out of public PRs.
 
-For Linear-backed tasks, map acceptance criteria to implementation and verification evidence. Before
-an authorized completion update, summarize commands/results and any remaining gaps. Do not copy
-unrelated issue context into a public PR. Use the developer, QA, or reviewer skill for the requested
-role rather than loading all three.
+Move authorized Linear work through **Todo → In Progress → In Review → Done**. Start **In Progress**
+when implementing. Move to **In Review** after implementation, applicable checks, and PR creation,
+including draft PRs in a stack. This signals implementation readiness. Keep `blockedBy` links
+throughout review because they govern merge order. Move to **Done** only after a human-approved merge
+into main and required verification. Continue other eligible work while reviews are pending.
+
+### Stacked Pull Requests
+
+**Choose a base.** Branch independent work from freshly fetched `origin/main`. For example, open
+`codex/LL-123-harness` against `main`. Once that PR is in **In Review**, a dependent task can branch
+`codex/LL-124-scenario` from its published, tested head if the contract is stable. Check the remote
+head and its verification before branching. Open the scenario PR with
+`gh pr create --draft --base codex/LL-123-harness --head codex/LL-124-scenario --body-file <file>`.
+Record the prerequisite PR, exact base SHA, and checks in the PR and handoff. Early review is welcome.
+Keep the child draft while its dependencies are unmerged. Never merge it into the harness branch.
+
+**Limit dependencies.** With multiple unmerged prerequisites, prefer independent ready work or wait
+until only one prerequisite remains unmerged. Use an integration branch only with explicit approval,
+clear ownership, and an understood diff. Never silently combine unrelated changes. Default to three
+unmerged PRs along a chain. A conflict or unstable contract pauses that chain only.
+
+**Isolate work.** Inspect status before editing and use separate worktrees for simultaneous changes.
+Use separate disposable database targets and ports for concurrent database suites, or run suites
+sharing a target sequentially. Never run concurrent resets against the same target.
+
+**Apply parent review changes.** Fetch the updated parent, verify its new head, and merge it into the
+child without rewriting history if the merge is clean. Confirm the diff against the updated parent,
+rerun affected gates, and update the recorded base SHA and verification. Keep the existing child PR
+and its review discussion. Stop that chain and continue independent work if synchronization is unsafe.
+
+**Retarget after merge.** Keep prerequisite branches until all descendants have been retargeted, and
+ensure every dependency has landed before retargeting a child to main. Fetch main and inspect
+`git log origin/main..HEAD` and `git diff origin/main...HEAD`. After a squash merge, old prerequisite
+commits can remain in the child's ancestry and the three-dot diff can still show their changes.
+Prefer a clean, non-rewriting merge of `origin/main` into the child if it yields a child-only diff.
+If that cannot be done safely, pause the chain and get explicit authorization for `rebase --onto` or
+cherry-picking onto a fresh branch, and for any needed `--force-with-lease`. Never force-push, rebase,
+or amend without explicit permission. Preserve the existing review and its comments when possible.
+
+Retarget the existing PR to main only after checking the child-only diff locally, then confirm the
+GitHub **Files changed** diff and rerun affected local gates. Require fresh green GitHub CI and fresh
+human approval of the final head/base before the human merges. Prior approvals provide review history.
+If changing the base alone leaves CI on the old base, trigger a fresh supported PR event on the same
+PR, such as a head update after retargeting or reopening it. Verify the resulting run against the
+final target. GitHub's [pull request event documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request)
+lists the default CI triggers.
+
+**Verify the merge gate.** CI has no PR base-branch filter. Branch Naming checks the head branch and
+OpenAPI Contract Governance checks the CI checkout. Check the actual PR jobs. Verify main's
+protection and rulesets for required reviews and checks, stale approval dismissal, and bypasses.
+Also verify merge options and branch deletion settings. Report missing or inaccessible settings to
+the repository owner. Keep the human approval and green CI gate regardless of GitHub settings.
+Direct commits to main, agent approval, auto-merge, and merge into prerequisite branches are prohibited.
 
 ## Boundary Review Checklist
 
