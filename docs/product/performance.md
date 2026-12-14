@@ -85,7 +85,14 @@ minutes each to seed. Fixture preparation time is separate from application late
 ## Correctness and repeatability
 
 All 11 smoke scenarios and all 117 included benchmark repetitions passed their applicable
-state checks. Each of three strict 1,000-request bursts accepted 100 reservations, rejected
+state checks. Each matrix cell contains all three verified repetitions across the archived
+reports for its workload, profile, and worker count. For example, current balance has all
+21 repetitions across its seven worker counts. A report's settings describe the schedule
+for that invocation. Some archive records include only its exported trials, so count
+trials across reports for matrix coverage. The archive does not measure attempt-level
+reliability.
+
+Each of three strict 1,000-request bursts accepted 100 reservations, rejected
 900 for expected insufficient capacity, and released all 100. Separate checks tested identical
 reference replays, changed-payload conflicts and tenant isolation. The 25-worker independent
 posting repeatability run had a median of 433.9 postings/s, compared with 444.4 in the main
