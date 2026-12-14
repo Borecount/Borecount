@@ -96,12 +96,20 @@ infrastructure, managed cloud service or compliance-certified product.
 Packages run inside your application. Your team owns authentication, authorization, TLS,
 database roles, monitoring, backups and recovery. PostgreSQL 16 is the supported persistence
 model; each transaction uses one asset/currency. Packages are pre-1.0, and a breaking minor
-release may require migration. No published TPS/latency/HA envelope or compliance certification
-is established. Validate concurrency, capacity, failure recovery and security for your workload.
+release may require migration. High-availability characteristics and compliance certification
+are outside the published benchmark scope. Validate concurrency, capacity, failure recovery and
+security for your workload.
 The disposable demo is not evidence of production acceptance.
 See [known limitations](docs/product/limitations.md),
 [deployment security](docs/integration/self-hosted-security.md) and
 [versioning](docs/integration/versioning.md).
+
+## Performance and benchmarks
+
+The [December 2026 performance report](docs/product/performance.md) covers committed postings,
+grant-backed request lifecycles, current balance and bounded statement reads on PostgreSQL 16.
+It includes hardware and workload settings, reproducible commands and verified results for
+history up to one million postings.
 
 ## Other supported use cases
 
