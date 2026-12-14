@@ -15,16 +15,17 @@ own workload and infrastructure. This report establishes no production performan
 availability or compliance guarantee.
 
 The [benchmark evidence archive](https://github.com/Borecount/Borecount/releases/download/postgres-adapter-v0.8.1/borecount-postgresql-16-benchmarks-2026-12-12-to-14-comparison.tar.gz)
-contains the execution manifest, raw aggregates, and the same-revision statement control. They record source SHAs, image identity,
-exact settings, outcomes, retries, lock-wait samples, deadlock deltas, runner CPU and RSS,
-database size, and verification for each trial.
+contains the execution manifest, per-run aggregates, and the same-revision statement control.
+It records source SHAs, image identity, exact settings, outcomes, retries, lock-wait samples,
+deadlock deltas, runner CPU and RSS, database size, and verification for each trial.
 
 ## Posting, grant and current balance workloads
 
 Each cell shows median throughput per second, the minimum–maximum range across three
 verified repetitions, and median per-run p95 latency in milliseconds. Percentiles use
-nearest rank in logarithmic buckets. The per-run histograms and their percentiles do
-not represent a pooled percentile. The pool had 20 connections, the seed was 1, and
+nearest rank in logarithmic buckets. The archive stores per-run percentiles. Readers can
+recalculate the table summaries from those values. Recalculating each per-run percentile
+or computing a pooled percentile would require the original bucket counts. The pool had 20 connections, the seed was 1, and
 each run used 15 seconds of warmup and 60 seconds of measurement plus drain.
 
 Independent postings use a separate account pair per worker. Hot postings share one funded
@@ -88,46 +89,83 @@ state checks. Each of three strict 1,000-request bursts accepted 100 reservation
 900 for expected insufficient capacity, and released all 100. Separate checks tested identical
 reference replays, changed-payload conflicts and tenant isolation. The 25-worker independent
 posting repeatability run had a median of 433.9 postings/s, compared with 444.4 in the main
-matrix. The raw evidence contains the verified repeats.
+matrix. The reported counts cover correctness checks on the measured workloads. The tables
+characterize latency and throughput under closed-loop load. Fixed-arrival behavior and
+long-run tail stability are outside the measured scope.
 
 ## Reproduce
 
-Use the source SHA recorded for each workload in the raw aggregates
-and the [benchmark harness guide](../../scripts/benchmarks/README.md).
-Start local Docker and install locked dependencies. Clear any database connection
-overrides before running the harness. Run measurements serially.
+Use the full `commit` and `settings` recorded together in each archived report. Reports that
+share a scenario may use different revisions or worker counts.
+
+| Measurement group | Source |
+|---|---|
+| Initial concurrent workload matrix and repeatability checks | Select each report by `commit`. These used `ef79a0a` or `1428a62`. |
+| Snapshot history workloads and same-revision statement control | `bca65f9` |
+| December 14 million-posting statement workload | Use the `commit` of the December 14 report in `trials.ndjson`. |
+
+Use Bun 1.3.9 and a dedicated local Docker context. The archived reports identify the
+Linux arm64 PostgreSQL image by its immutable image ID. On a daemon that has the measured
+image, pin the legacy Compose tag to that ID before running the harness.
 
 ```sh
-bun install --frozen-lockfile
-bench_output=$(mktemp -d)
-snapshots=$(mktemp -d)
-
-for scenario in independent-postings hot-postings grant-reservations; do
-  bun run benchmark --scenario "$scenario" --concurrency 1,5,10,25,50,100,200 \
-    --pool-size 20 --seed 1 --warmup 15 --duration 60 --repetitions 3 \
-    --output "$bench_output/$scenario.json"
-done
-bun run benchmark --scenario current-balance --history 120 --history-layout deep \
-  --concurrency 1,5,10,25,50,100,200 --pool-size 20 --seed 1 --warmup 15 \
-  --duration 60 --repetitions 3 --output "$bench_output/current-balance.json"
-bun run benchmark --scenario hot-reservation-burst --concurrency 25 --pool-size 20 \
-  --seed 1 --duration 60 --repetitions 3 --output "$bench_output/burst.json"
-bun run benchmark --scenario independent-postings --concurrency 25 --pool-size 20 \
-  --seed 1 --warmup 15 --duration 60 --repetitions 3 --output "$bench_output/repeat.json"
-
-for size in 120 100000 1000000; do
-  for scenario in history-postings statement-page; do
-    bun run benchmark --scenario "$scenario" --history "$size" --history-layout deep \
-      --history-snapshot "$snapshots" --concurrency 25 --pool-size 20 --seed 1 \
-      --warmup 15 --duration 60 --repetitions 3 --output "$bench_output/$scenario-$size.json"
-  done
-  bun run benchmark --scenario history-grants --grant-history deep --history "$size" \
-    --history-layout deep --history-snapshot "$snapshots" --concurrency 25 --pool-size 20 \
-    --seed 1 --warmup 15 --duration 60 --repetitions 3 --output "$bench_output/grants-$size.json"
-done
+image_id=sha256:97ff59a4e30e08d1c11bdcd9455e7832368c0572b576c9092cde2df4ae5552a3
+docker image inspect "$image_id" >/dev/null 2>&1 ||
+  docker pull --platform linux/arm64 "docker.io/library/postgres@$image_id"
+test "$(docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$image_id")" = "$image_id linux/arm64" &&
+  docker tag "$image_id" postgres:16-alpine
 ```
 
-The reproduction commands seed each profile directly. The resulting fixtures have the same
-defined posting and grant distribution as the recovered profiles. The benchmark labels profile
-and snapshot digest in each report. The optional 10-million case, cold-cache tests, broader
-large-history concurrency sweeps and fixed-arrival load were outside this run.
+Check the image ID recorded in the new trial report against the archived value.
+
+In a clean checkout at the selected report's full SHA, install locked dependencies.
+Clear database connection overrides and run one report at a time. This Bash example
+takes the settings of the December 14 statement report directly from the archive.
+For other reports, select by both `commit` and `report`. Add `--smoke` when `settings.smoke`
+is true and use `--history-snapshot` when `settings.historySnapshot` is true.
+
+```bash
+set -euo pipefail
+
+evidence=/absolute/path/to/trials.ndjson
+record=$(jq -sc '
+  map(select(.settings.scenario == "statement-page" and
+             .settings.history == 1000000 and .startedAt[0:10] == "2026-12-14"))
+  | if length == 1 then .[0] else error("Expected one matching report") end
+' "$evidence")
+test "$(git rev-parse HEAD)" = "$(jq -r '.commit' <<< "$record")"
+bun install --frozen-lockfile
+
+bench_output=$(mktemp -d)
+snapshots=$(mktemp -d)
+args=()
+while IFS= read -r arg; do
+  args+=("$arg")
+done < <(jq -r '.settings | [
+  "--scenario", .scenario, "--concurrency", (.concurrency | join(",")),
+  "--pool-size", .poolSize, "--seed", .seed, "--warmup", .warmup,
+  "--duration", .duration, "--repetitions", .repetitions, "--history", .history,
+  "--history-layout", .historyLayout, "--grant-history", .grantHistory
+][]' <<< "$record")
+if jq -e '.settings.smoke' <<< "$record" >/dev/null; then args+=(--smoke); fi
+if jq -e '.settings.historySnapshot' <<< "$record" >/dev/null; then
+  args+=(--history-snapshot "$snapshots")
+fi
+bun run benchmark "${args[@]}" --output "$bench_output/result.json"
+```
+
+For the selected report, this command produces the table's median throughput, throughput
+range and median p95 from the three per-run aggregates.
+
+```bash
+jq '
+  [.trials[].measurement.logicalOperationsPerSecond] | sort |
+  {medianReadsPerSecond: .[1], minReadsPerSecond: .[0], maxReadsPerSecond: .[2]}
+' <<< "$record"
+jq '[.trials[].measurement.outcomes.success.p95Ms] | sort | .[1]' <<< "$record"
+```
+
+The example seeds a fresh fixture with the recorded posting and grant distribution.
+The archived snapshot digest identifies the fixture used in the original runs.
+See the [benchmark harness guide](../../scripts/benchmarks/README.md) for database
+isolation and scenario details.
