@@ -11,6 +11,7 @@ export type Options = {
   seed: number;
   poolSize: number;
   output?: string;
+  historySnapshot?: string;
   smoke: boolean;
   history: number;
   historyLayout: 'spread' | 'deep';
@@ -37,6 +38,7 @@ export function parseOptions(args: string[]) {
       seed: { type: 'string' },
       'pool-size': { type: 'string' },
       output: { type: 'string' },
+      'history-snapshot': { type: 'string' },
       smoke: { type: 'boolean' },
       history: { type: 'string' },
       'history-layout': { type: 'string' },
@@ -81,7 +83,14 @@ export function parseOptions(args: string[]) {
     seed: integer('seed', values.seed ?? '1', 0, 4294967295),
     poolSize: integer('pool-size', values['pool-size'] ?? '20', 1, 200),
     output: values.output,
+    historySnapshot: values['history-snapshot'],
     smoke,
   };
+  if (
+    options.historySnapshot !== undefined &&
+    (!options.historySnapshot || (!options.history && options.grantHistory === 'none'))
+  ) {
+    throw new Error('--history-snapshot requires a path and a history fixture');
+  }
   return { options, cleanup: values.cleanup, help: values.help };
 }

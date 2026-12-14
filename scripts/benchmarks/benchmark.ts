@@ -1,7 +1,8 @@
 import { open } from 'node:fs/promises';
 import { arch, cpus, platform, release, totalmem } from 'node:os';
 import { cleanup, guardEnvironment, localDocker, newProject, provision } from './database';
-import { HistoryFixtureError, seedHistory } from './fixtures/history';
+import { HistoryFixtureError } from './fixtures/history';
+import { acquireHistory } from './fixtures/history-snapshot';
 import { sampleLockWaiters } from './lock-samples';
 import { classifyUnexpected, DrainTimeout, measureWithDrain } from './measurement';
 import { parseOptions } from './options';
@@ -37,6 +38,7 @@ async function main(args: string[]) {
 --history <postings>    Optional committed fixture, up to 1000000 (default 0)
 --history-layout <name> spread (default) or deep
 --grant-history <name>   none (default), baseline, deep or wide
+--history-snapshot <dir>  Seed once, then restore a verified snapshot for the same profile
 --help`);
     return 0;
   }
@@ -49,7 +51,13 @@ async function main(args: string[]) {
   }
 
   const scenario = await loadScenario(options.scenario);
-  const { output, ...settings } = options;
+  const { output, historySnapshot, ...settings } = options;
+  const commit = git(['rev-parse', 'HEAD']);
+  const dirty = Boolean(git(['status', '--porcelain']));
+  if (historySnapshot && dirty) {
+    console.error('Snapshot reuse requires a clean Git checkout.');
+    return 1;
+  }
   // Reserve the destination before provisioning or running any trial.
   const reportFile = output ? await open(output, 'wx', 0o600) : undefined;
   const controller = new AbortController();
@@ -71,8 +79,6 @@ async function main(args: string[]) {
     };
     const trials = [];
     let passed = true;
-    const commit = git(['rev-parse', 'HEAD']);
-    const dirty = Boolean(git(['status', '--porcelain']));
     const startedAt = new Date().toISOString();
     for (const concurrency of options.concurrency) {
       for (let repetition = 1; repetition <= options.repetitions; repetition++) {
@@ -116,13 +122,21 @@ async function main(args: string[]) {
               throw new HistoryFixtureError('historyDiskCapacity');
             }
             const started = performance.now();
-            const historyFixture = await seedHistory(context, options, controller.signal);
+            const { historyFixture, strategy, snapshotSha256, seedMs } = await acquireHistory(
+              ready,
+              context,
+              options,
+              controller.signal,
+              commit,
+            );
             context.historyFixture = historyFixture;
             trial.history = {
-              strategy: 'committed-public-services',
+              strategy,
+              snapshotSha256,
+              seedMs: seedMs ?? (historySnapshot ? undefined : performance.now() - started),
               counts: historyFixture.counts,
               availableBytesBefore: available,
-              seedMs: performance.now() - started,
+              preparationMs: performance.now() - started,
               initialSizes: await ready.historySizes(),
             };
             stage = 'fixture-setup';
@@ -205,12 +219,20 @@ async function main(args: string[]) {
           );
         } catch (error) {
           drainTimedOut = error instanceof DrainTimeout;
-          if (drainTimedOut) stop();
+          if (error instanceof DrainTimeout) {
+            stop();
+            trial.drainDiagnostics = {
+              ...error.diagnostics,
+              postgres: await database?.drainActivity(),
+            };
+          }
           const code = drainTimedOut
             ? 'drainTimeout'
-            : error instanceof HistoryFixtureError
-              ? error.code
-              : classifyUnexpected(error);
+            : controller.signal.aborted
+              ? 'interrupted'
+              : error instanceof HistoryFixtureError
+                ? error.code
+                : classifyUnexpected(error);
           trial.failedStage = stage;
           trial.failureCode = code;
           console.error(`Benchmark trial failed during ${stage} (${code})`);
@@ -238,7 +260,7 @@ async function main(args: string[]) {
       commit,
       dirty,
       host,
-      settings,
+      settings: { ...settings, historySnapshot: Boolean(historySnapshot) },
       passed,
       interrupted: controller.signal.aborted,
       workload: 'closed-loop',

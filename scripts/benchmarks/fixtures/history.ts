@@ -1,4 +1,5 @@
 import { AccountSide } from '@borecount/core';
+import type { BenchmarkDatabase } from '../database';
 import type { Options } from '../options';
 import type { ScenarioContext } from '../scenarios';
 
@@ -18,8 +19,10 @@ export function pairExpectations(history: number, layout: Options['historyLayout
   );
 }
 
+type HistoryPair = { debit: string; credit: string; count: number };
+
 export function historyPairsMatch(
-  pairs: { debit: string; credit: string; count: number }[],
+  pairs: HistoryPair[],
   rows: { id: string; balance: string; entries: number }[],
   amount: bigint,
 ) {
@@ -43,6 +46,7 @@ export async function seedHistory(
     grantHistory,
   }: Pick<Options, 'history' | 'historyLayout' | 'grantHistory'>,
   signal: AbortSignal,
+  verifyHistory: BenchmarkDatabase['verifyHistory'],
 ) {
   const tenantId = await createTenant(`history-${namespace}`);
   const canary = await createTenant(`history-canary-${namespace}`);
@@ -59,7 +63,7 @@ export async function seedHistory(
       grantEnabled,
       overdraftPolicy: 'DISALLOW',
     });
-  const pairs = [];
+  const pairs: HistoryPair[] = [];
   const expectedPairs = pairExpectations(history, historyLayout);
   const pairCount = expectedPairs.length;
   for (let pair = 0; pair < pairCount; pair++) {
@@ -124,20 +128,22 @@ export async function seedHistory(
     if (balance.remainingMinor !== (lots ? grantCapacity : 0n) - BigInt(consumed))
       throw new HistoryFixtureError('historyReconciliation');
   }
-  const [counts] = await reconcile(tenantId, (tx) =>
-    tx.unsafe<
-      {
-        postings: number;
-        entries: number;
-        unbalanced: number;
-        mismatched: number;
-        grants: number;
-        versions: number;
-        holds: number;
-        accounts: number;
-        grantChronology: boolean;
-      }[]
-    >(`
+  const counts = await verifyHistory(signal, async () => {
+    const [counts] = await reconcile(tenantId, (tx) => {
+      signal.throwIfAborted();
+      return tx.unsafe<
+        {
+          postings: number;
+          entries: number;
+          unbalanced: number;
+          mismatched: number;
+          grants: number;
+          versions: number;
+          holds: number;
+          accounts: number;
+          grantChronology: boolean;
+        }[]
+      >(`
     with posting_totals as (
       select t.id, count(e.id) as entries, sum(e.signed_amount_minor) as net
       from transactions t left join entries e on e.transaction_id = t.id group by t.id
@@ -156,35 +162,41 @@ export async function seedHistory(
       not exists (select from transactions spend where spend.reference like 'history-consume-%'
         and spend.effective_at < (select max(t.effective_at) from transactions t
           join credit_grants g on g.transaction_id = t.id)) as "grantChronology"
-  `),
-  );
-  const accountRows = await reconcile(tenantId, (tx) =>
-    tx.unsafe<{ id: string; balance: string; entries: number }[]>(`
+  `);
+    });
+    signal.throwIfAborted();
+    const accountRows = await reconcile(tenantId, (tx) => {
+      signal.throwIfAborted();
+      return tx.unsafe<{ id: string; balance: string; entries: number }[]>(`
       select a.id, a.balance_minor::text as balance, count(e.id)::int as entries
       from accounts a left join entries e on e.account_id = a.id group by a.id
-    `),
-  );
-  const [foreign] = await reconcile(canary, (tx) =>
-    tx.unsafe<{ visible: boolean }[]>(
-      'select exists (select from transactions union all select from accounts union all select from credit_grants) as visible',
-    ),
-  );
-  const expectedPostings = history + lots + consumed;
-  if (
-    counts?.postings !== expectedPostings ||
-    counts.entries !== 2 * expectedPostings ||
-    counts.unbalanced !== 0 ||
-    counts.mismatched !== 0 ||
-    counts.grants !== lots ||
-    counts.versions !== lots + consumed ||
-    counts.holds !== 0 ||
-    counts.accounts !== pairCount * 2 + (lots ? 3 : 0) ||
-    !counts.grantChronology ||
-    !historyPairsMatch(pairs, accountRows, amount) ||
-    foreign?.visible !== false
-  ) {
-    throw new HistoryFixtureError('historyReconciliation');
-  }
+    `);
+    });
+    signal.throwIfAborted();
+    const [foreign] = await reconcile(canary, (tx) => {
+      signal.throwIfAborted();
+      return tx.unsafe<{ visible: boolean }[]>(
+        'select exists (select from transactions union all select from accounts union all select from credit_grants) as visible',
+      );
+    });
+    const expectedPostings = history + lots + consumed;
+    if (
+      counts?.postings !== expectedPostings ||
+      counts.entries !== 2 * expectedPostings ||
+      counts.unbalanced !== 0 ||
+      counts.mismatched !== 0 ||
+      counts.grants !== lots ||
+      counts.versions !== lots + consumed ||
+      counts.holds !== 0 ||
+      counts.accounts !== pairCount * 2 + (lots ? 3 : 0) ||
+      !counts.grantChronology ||
+      !historyPairsMatch(pairs, accountRows, amount) ||
+      foreign?.visible !== false
+    ) {
+      throw new HistoryFixtureError('historyReconciliation');
+    }
+    return counts;
+  });
   return {
     counts: {
       postings: counts.postings,

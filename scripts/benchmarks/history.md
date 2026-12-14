@@ -38,3 +38,17 @@ small control for the deep profile. `history-grants` uses the seeded wallet for 
 partial capture and release. `baseline` has one fresh lot; `deep` and `wide` start with the
 same issued capacity and their respective version or lot distributions. Both scenarios run
 `ANALYZE` after setup, as do the benchmark controls.
+
+## Reusing a verified fixture
+
+Pass `--history-snapshot <private-directory>` to seed each profile once through committed
+public calls and reuse its snapshot from a clean Git checkout. The profile includes the source commit, seed, posting
+count, history layout and grant layout. The runner restores the exact same archive before
+each measurement, including the first one, and validates data counts, projected balances,
+grant capacity and tenant isolation. Each target is a separate guarded disposable database.
+The archive digest and preparation time go into the JSON report. Snapshot directories and
+archives are local scratch data and should stay out of version control. Interrupting a run
+stops archive hashing, dump and restore commands, or active verification sessions before
+the disposable database is removed. If two runners build the same profile concurrently,
+the first validated archive wins. The other runner restores that archive and verifies it
+in its own database before measuring.
