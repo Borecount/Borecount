@@ -101,43 +101,58 @@ test('reuses and validates a PostgreSQL snapshot and reports an in-flight databa
         expect(snapshots[1].snapshotSha256).toBe(digest);
       });
     });
-    await withDatabase(async (db) => {
-      const abort = new AbortController();
-      const reason = new Error('Cancel active snapshot verification');
-      const started = Promise.withResolvers<void>();
-      const slowContext: ScenarioContext = {
-        ...context(db),
-        reconcile: (tenantId, query) =>
-          readTenant(db, tenantId, async (tx) => {
-            started.resolve();
-            await tx.unsafe('select pg_sleep(30)');
-            return query(tx);
-          }),
-      };
-      const result = acquireHistory(db, slowContext, options, abort.signal, revision).catch(
-        (error: unknown) => error,
-      );
-      await Promise.race([started.promise, result]);
-      const deadline = performance.now() + 2_000;
-      let sleeping = false;
-      while (!sleeping && performance.now() < deadline) {
+    for (const [verificationStage, profileRevision] of [
+      ['initial reconciliation', 'fresh-profile'],
+      ['restore reconciliation', revision],
+    ]) {
+      await withDatabase(async (db) => {
+        const abort = new AbortController();
+        const reason = new Error(`Cancel active verification at ${verificationStage}`);
+        let postingsBeforeVerification: number | undefined;
+        const started = Promise.withResolvers<void>();
+        const slowContext: ScenarioContext = {
+          ...context(db),
+          reconcile: (tenantId, query) =>
+            readTenant(db, tenantId, async (tx) => {
+              const [counts] = await tx.unsafe<{ postings: number }[]>(
+                'select count(*)::int as postings from transactions',
+              );
+              postingsBeforeVerification = counts.postings;
+              started.resolve();
+              await tx.unsafe('select pg_sleep(30)');
+              return query(tx);
+            }),
+        };
+        const result = acquireHistory(
+          db,
+          slowContext,
+          options,
+          abort.signal,
+          profileRevision,
+        ).catch((error: unknown) => error);
+        await Promise.race([started.promise, result]);
+        const deadline = performance.now() + 2_000;
+        let sleeping = false;
+        while (!sleeping && performance.now() < deadline) {
+          const activity = await db.drainActivity();
+          sleeping =
+            activity.status === 'captured' &&
+            activity.sessions.some(({ waitEvent }) => waitEvent === 'PgSleep');
+          if (!sleeping) await Bun.sleep(20);
+        }
+        const abortAt = performance.now();
+        abort.abort(reason);
+        expect(await result).toBe(reason);
+        expect(sleeping).toBe(true);
+        expect(postingsBeforeVerification).toBe(options.history);
+        expect(performance.now() - abortAt).toBeLessThan(5_000);
         const activity = await db.drainActivity();
-        sleeping =
-          activity.status === 'captured' &&
-          activity.sessions.some(({ waitEvent }) => waitEvent === 'PgSleep');
-        if (!sleeping) await Bun.sleep(20);
-      }
-      const abortAt = performance.now();
-      abort.abort(reason);
-      expect(await result).toBe(reason);
-      expect(sleeping).toBe(true);
-      expect(performance.now() - abortAt).toBeLessThan(5_000);
-      const activity = await db.drainActivity();
-      expect(activity.status).toBe('captured');
-      if (activity.status !== 'captured') throw new Error('Expected PostgreSQL activity');
-      expect(activity.sessions.every(({ state }) => state === 'idle')).toBe(true);
-      expect(await db.client.sql`select 1 as alive`).toMatchObject([{ alive: 1 }]);
-    });
+        expect(activity.status).toBe('captured');
+        if (activity.status !== 'captured') throw new Error('Expected PostgreSQL activity');
+        expect(activity.sessions.every(({ state }) => state === 'idle')).toBe(true);
+        expect(await db.client.sql`select 1 as alive`).toMatchObject([{ alive: 1 }]);
+      });
+    }
     await withDatabase(async (db) => {
       const second = await acquireHistory(db, context(db), options, signal, revision);
       expect(second.strategy).toBe('verified-snapshot-restore');

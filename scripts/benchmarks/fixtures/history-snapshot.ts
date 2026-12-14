@@ -73,7 +73,7 @@ export async function acquireHistory(
   signal.throwIfAborted();
   if (!options.historySnapshot) {
     return {
-      historyFixture: await seedHistory(context, options, signal),
+      historyFixture: await seedHistory(context, options, signal, database.verifyHistory),
       strategy: 'committed-public-services',
       snapshotSha256: undefined,
     };
@@ -116,7 +116,7 @@ export async function acquireHistory(
   if (await Bun.file(manifest).exists()) return restorePublishedSnapshot();
 
   const seededAt = performance.now();
-  const historyFixture = await seedHistory(context, options, signal);
+  const historyFixture = await seedHistory(context, options, signal, database.verifyHistory);
   const seedMs = performance.now() - seededAt;
   const staging = await mkdtemp(join(options.historySnapshot, '.snapshot-'));
   try {
