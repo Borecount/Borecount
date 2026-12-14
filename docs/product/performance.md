@@ -111,19 +111,25 @@ share a scenario may use different revisions or worker counts.
 | Snapshot history workloads and same-revision statement control | `bca65f9` |
 | December 14 million-posting statement workload | Use the `commit` of the December 14 report in `trials.ndjson`. |
 
-Use Bun 1.3.9 and a dedicated local Docker context. The archived reports identify the
-Linux arm64 PostgreSQL image by its immutable image ID. On a daemon that has the measured
-image, pin the legacy Compose tag to that ID before running the harness.
+Use Bun 1.3.9 and a dedicated local Docker context. Pull the registry index by digest
+and select the same Linux arm64 platform as the benchmark. This index digest also
+matches the image ID recorded by the benchmark Docker engine.
 
 ```sh
-image_id=sha256:97ff59a4e30e08d1c11bdcd9455e7832368c0572b576c9092cde2df4ae5552a3
-docker image inspect "$image_id" >/dev/null 2>&1 ||
-  docker pull --platform linux/arm64 "docker.io/library/postgres@$image_id"
-test "$(docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$image_id")" = "$image_id linux/arm64" &&
-  docker tag "$image_id" postgres:16-alpine
+set -eu
+registry_digest=sha256:97ff59a4e30e08d1c11bdcd9455e7832368c0572b576c9092cde2df4ae5552a3
+registry_image="docker.io/library/postgres@$registry_digest"
+docker pull --platform linux/arm64 "$registry_image"
+test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$registry_image")" = linux/arm64
+docker tag "$registry_image" postgres:16-alpine
+test "$(docker image inspect --format '{{.Id}}' postgres:16-alpine)" = \
+  "$(docker image inspect --format '{{.Id}}' "$registry_image")"
 ```
 
-Check the image ID recorded in the new trial report against the archived value.
+The measured registry index selects manifest
+`sha256:6b61a2ed1f8931c6a4e76ae7af0e970e5e1d1d4094f14cdd776b6e2b642f3a87`
+for Linux arm64. Compare the image identity in the new trial report with the
+archive when using the same Docker image store.
 
 In a clean checkout at the selected report's full SHA, install locked dependencies.
 Clear database connection overrides and run one report at a time. This Bash example
