@@ -66,11 +66,77 @@ test('reuses and validates a PostgreSQL snapshot and reports an in-flight databa
   const archive = join(directory, 'snapshot-test-1-3-deep-none', 'history.dump');
   try {
     let digest: string | undefined;
+    await withDatabase(async (first) => {
+      await withDatabase(async (second) => {
+        let creators = 0;
+        const bothCreating = Promise.withResolvers<void>();
+        const build = (db: BenchmarkDatabase) =>
+          acquireHistory(
+            {
+              ...db,
+              async archiveHistory(path, abortSignal) {
+                if (++creators === 2) bothCreating.resolve();
+                await bothCreating.promise;
+                await db.archiveHistory(path, abortSignal);
+              },
+            },
+            context(db),
+            options,
+            signal,
+            revision,
+          ).finally(() => bothCreating.resolve());
+        const results = await Promise.allSettled([build(first), build(second)]);
+        const snapshots = results.map((result) => {
+          if (result.status === 'rejected') throw result.reason;
+          return result.value;
+        });
+        expect(creators).toBe(2);
+        expect(snapshots.map(({ strategy }) => strategy).sort()).toEqual([
+          'seeded-and-restored-verified-snapshot',
+          'verified-snapshot-restore',
+        ]);
+        expect(snapshots[0].historyFixture.counts.historicalPostings).toBe(3);
+        expect(snapshots[1].historyFixture.tenantId).toBe(snapshots[0].historyFixture.tenantId);
+        digest = snapshots[0].snapshotSha256;
+        expect(snapshots[1].snapshotSha256).toBe(digest);
+      });
+    });
     await withDatabase(async (db) => {
-      const first = await acquireHistory(db, context(db), options, signal, revision);
-      expect(first.strategy).toBe('seeded-and-restored-verified-snapshot');
-      expect(first.historyFixture.counts.historicalPostings).toBe(3);
-      digest = first.snapshotSha256;
+      const abort = new AbortController();
+      const reason = new Error('Cancel active snapshot verification');
+      const started = Promise.withResolvers<void>();
+      const slowContext: ScenarioContext = {
+        ...context(db),
+        reconcile: (tenantId, query) =>
+          readTenant(db, tenantId, async (tx) => {
+            started.resolve();
+            await tx.unsafe('select pg_sleep(30)');
+            return query(tx);
+          }),
+      };
+      const result = acquireHistory(db, slowContext, options, abort.signal, revision).catch(
+        (error: unknown) => error,
+      );
+      await Promise.race([started.promise, result]);
+      const deadline = performance.now() + 2_000;
+      let sleeping = false;
+      while (!sleeping && performance.now() < deadline) {
+        const activity = await db.drainActivity();
+        sleeping =
+          activity.status === 'captured' &&
+          activity.sessions.some(({ waitEvent }) => waitEvent === 'PgSleep');
+        if (!sleeping) await Bun.sleep(20);
+      }
+      const abortAt = performance.now();
+      abort.abort(reason);
+      expect(await result).toBe(reason);
+      expect(sleeping).toBe(true);
+      expect(performance.now() - abortAt).toBeLessThan(5_000);
+      const activity = await db.drainActivity();
+      expect(activity.status).toBe('captured');
+      if (activity.status !== 'captured') throw new Error('Expected PostgreSQL activity');
+      expect(activity.sessions.every(({ state }) => state === 'idle')).toBe(true);
+      expect(await db.client.sql`select 1 as alive`).toMatchObject([{ alive: 1 }]);
     });
     await withDatabase(async (db) => {
       const second = await acquireHistory(db, context(db), options, signal, revision);

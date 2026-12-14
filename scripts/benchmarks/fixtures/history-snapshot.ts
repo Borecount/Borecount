@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { BenchmarkDatabase } from '../database';
 import type { Options } from '../options';
@@ -20,9 +20,11 @@ async function sha256(path: string, signal: AbortSignal) {
   return hash.digest('hex');
 }
 
-async function verifyRestored(context: ScenarioContext, fixture: Fixture) {
+async function verifyRestored(context: ScenarioContext, fixture: Fixture, signal: AbortSignal) {
+  signal.throwIfAborted();
   const { counts, tenantId, canary, pairs, amount, grantWalletId, grantRemaining } = fixture;
   const { totals, accounts } = await context.reconcile(tenantId, async (tx) => {
+    signal.throwIfAborted();
     const [totals] = await tx.unsafe<Record<string, number>[]>(`
       select (select count(*)::int from transactions) as postings,
         (select count(*)::int from entries) as entries,
@@ -30,17 +32,21 @@ async function verifyRestored(context: ScenarioContext, fixture: Fixture) {
         (select count(*)::int from credit_grants) as grants,
         (select count(*)::int from credit_grant_capacity_versions) as versions
     `);
+    signal.throwIfAborted();
     const accounts = await tx.unsafe<{ id: string; balance: string; entries: number }[]>(`
       select a.id, a.balance_minor::text as balance, count(e.id)::int as entries
       from accounts a left join entries e on e.account_id = a.id group by a.id
     `);
     return { totals, accounts };
   });
-  const [foreign] = await context.reconcile(canary, (tx) =>
-    tx.unsafe<{ visible: boolean }[]>(
+  signal.throwIfAborted();
+  const [foreign] = await context.reconcile(canary, (tx) => {
+    signal.throwIfAborted();
+    return tx.unsafe<{ visible: boolean }[]>(
       'select exists (select from transactions union all select from accounts union all select from credit_grants) as visible',
-    ),
-  );
+    );
+  });
+  signal.throwIfAborted();
   const grant = grantWalletId
     ? await context.services.creditGrants.getBalance(tenantId, grantWalletId)
     : undefined;
@@ -75,11 +81,14 @@ export async function acquireHistory(
   await mkdir(options.historySnapshot, { recursive: true, mode: 0o700 });
   const profile = `${commit}-${options.seed}-${options.history}-${options.historyLayout}-${options.grantHistory}`;
   const location = join(options.historySnapshot, profile);
-  const manifest = Bun.file(join(location, 'manifest.json'));
+  const manifest = join(location, 'manifest.json');
   const archive = join(location, 'history.dump');
 
-  if (await manifest.exists()) {
-    const snapshot = (await manifest.json()) as {
+  const verify = (fixture: Fixture) =>
+    database.verifyHistory(signal, () => verifyRestored(context, fixture, signal));
+
+  async function restorePublishedSnapshot() {
+    const snapshot = JSON.parse(await readFile(manifest, { encoding: 'utf8', signal })) as {
       profile: string;
       sha256: string;
       fixture: Snapshot;
@@ -95,14 +104,16 @@ export async function acquireHistory(
       grantRemaining: BigInt(snapshot.fixture.grantRemaining),
       firstEffectiveAt: new Date(snapshot.fixture.firstEffectiveAt),
     };
-    await verifyRestored(context, historyFixture);
-    signal.throwIfAborted();
+    await verify(historyFixture);
     return {
       historyFixture,
       strategy: 'verified-snapshot-restore',
       snapshotSha256: snapshot.sha256,
+      seedMs: undefined,
     };
   }
+
+  if (await Bun.file(manifest).exists()) return restorePublishedSnapshot();
 
   const seededAt = performance.now();
   const historyFixture = await seedHistory(context, options, signal);
@@ -125,9 +136,20 @@ export async function acquireHistory(
     );
     signal.throwIfAborted();
     await database.restoreHistory(stagedArchive, signal);
-    await verifyRestored(context, historyFixture);
-    signal.throwIfAborted();
-    await rename(staging, location);
+    await verify(historyFixture);
+    try {
+      await rename(staging, location);
+    } catch (error) {
+      if (
+        typeof error !== 'object' ||
+        error === null ||
+        !('code' in error) ||
+        (error.code !== 'EEXIST' && error.code !== 'ENOTEMPTY')
+      ) {
+        throw error;
+      }
+      return await restorePublishedSnapshot();
+    }
     return {
       historyFixture,
       strategy: 'seeded-and-restored-verified-snapshot',
