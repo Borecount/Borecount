@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { closeSync, openSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import {
@@ -10,7 +11,7 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres, { type Sql } from 'postgres';
 
-import { BenchmarkFailure } from './measurement';
+import { BenchmarkFailure, observeTransactionEntry } from './measurement';
 
 const ownerLabel = 'org.borecount.benchmark';
 const projectLabel = 'com.docker.compose.project';
@@ -64,10 +65,37 @@ export async function localDocker() {
   if (!host.startsWith('unix:///') && !host.startsWith('npipe:////./pipe/')) {
     throw new BenchmarkFailure('remoteDocker');
   }
-  return (args: string[], env?: NodeJS.ProcessEnv) => docker(['--context', context, ...args], env);
+  const run = (args: string[], env?: NodeJS.ProcessEnv) =>
+    docker(['--context', context, ...args], env);
+  return Object.assign(run, {
+    spawn: (args: string[], files: { input?: number; output?: number }) =>
+      Bun.spawn(['docker', '--context', context, ...args], {
+        stdin: files.input ?? 'ignore',
+        stdout: files.output ?? 'ignore',
+        stderr: 'ignore',
+      }),
+  });
 }
 
 type Docker = Awaited<ReturnType<typeof localDocker>>;
+type DockerCommand = (...args: Parameters<Docker>) => ReturnType<Docker>;
+
+async function finishSnapshotCommand(
+  command: ReturnType<Docker['spawn']>,
+  signal: AbortSignal,
+  errorMessage: string,
+) {
+  const cancel = () => command.kill('SIGKILL');
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    if (signal.aborted) cancel();
+    const status = await command.exited;
+    signal.throwIfAborted();
+    if (status !== 0) throw new Error(errorMessage);
+  } finally {
+    signal.removeEventListener('abort', cancel);
+  }
+}
 
 type Container = {
   Id: string;
@@ -78,7 +106,7 @@ type Container = {
   HostConfig: { Memory: number; NanoCpus: number; CpuQuota: number; CpuPeriod: number };
 };
 
-async function ownedContainer(runDocker: Docker, project: string) {
+async function ownedContainer(runDocker: DockerCommand, project: string) {
   if (!projectPattern.test(project)) throw new BenchmarkFailure('invalidProject');
   const id = await runDocker([
     'ps',
@@ -108,7 +136,7 @@ async function ownedContainer(runDocker: Docker, project: string) {
   return container;
 }
 
-async function ownedVolume(runDocker: Docker, project: string) {
+async function ownedVolume(runDocker: DockerCommand, project: string) {
   const volumeName = `${project}_data`;
   const matches = await runDocker([
     'volume',
@@ -186,7 +214,7 @@ const connect = (databaseUrl: string, max: number) =>
 
 export const newProject = () => `borecount-bench-${randomBytes(12).toString('hex')}`;
 
-export async function cleanup(runDocker: Docker, project: string) {
+export async function cleanup(runDocker: DockerCommand, project: string) {
   const container = await ownedContainer(runDocker, project);
   const volumeName = await ownedVolume(runDocker, project);
   if (!volumeName) throw new BenchmarkFailure('missingVolume');
@@ -278,7 +306,16 @@ export async function provision(
     const client = runtime;
     return {
       client,
-      services: createApplicationServices(client),
+      services: createApplicationServices({
+        ...client,
+        runTx: (operation, action) =>
+          observeTransactionEntry((callback) => client.runTx(operation, callback), action),
+        runTenantTx: (tenantId, operation, action) =>
+          observeTransactionEntry(
+            (callback) => client.runTenantTx(tenantId, operation, callback),
+            action,
+          ),
+      }),
       identity: { ...identity, version: String(server.version), rls: true },
       isolation,
       createTenant: async (name: string) => {
@@ -332,6 +369,35 @@ export async function provision(
         if (!overlapped || !operations) throw new BenchmarkFailure('contentionNotObserved');
         return operations;
       },
+      async drainActivity() {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          return await Promise.race([
+            admin<
+              {
+                state: string | null;
+                waitEventType: string | null;
+                waitEvent: string | null;
+                sessions: number;
+              }[]
+            >`
+              select state, wait_event_type as "waitEventType", wait_event as "waitEvent",
+                count(*)::int as sessions
+              from pg_stat_activity
+              where datname = current_database() and usename = ${runtimeUser}
+              group by state, wait_event_type, wait_event
+              order by state, wait_event_type, wait_event
+            `.then((sessions) => ({ status: 'captured' as const, sessions })),
+            new Promise<{ status: 'timedOut' }>((resolve) => {
+              timer = setTimeout(() => resolve({ status: 'timedOut' }), 750);
+            }),
+          ]);
+        } catch {
+          return { status: 'unavailable' as const };
+        } finally {
+          clearTimeout(timer);
+        }
+      },
       countLockWaiters: async () => {
         const [row] = await admin<{ waiting: number }[]>`
           select count(*)::int as waiting from pg_stat_activity
@@ -339,6 +405,47 @@ export async function provision(
         `;
         if (!row) throw new BenchmarkFailure('lockSampleUnavailable');
         return row.waiting;
+      },
+      async archiveHistory(path: string, signal: AbortSignal) {
+        signal.throwIfAborted();
+        const output = openSync(path, 'wx', 0o600);
+        try {
+          const dump = runDocker.spawn(
+            ['exec', container.Id, 'pg_dump', '-U', adminUser, '-d', database, '-Fc'],
+            { output },
+          );
+          await finishSnapshotCommand(dump, signal, 'History snapshot dump failed');
+        } finally {
+          closeSync(output);
+        }
+      },
+      async restoreHistory(path: string, signal: AbortSignal) {
+        signal.throwIfAborted();
+        // The destination is newly provisioned and passed the identity and RLS checks above.
+        const input = openSync(path, 'r');
+        try {
+          const restore = runDocker.spawn(
+            [
+              'exec',
+              '-i',
+              container.Id,
+              'pg_restore',
+              '-U',
+              adminUser,
+              '-d',
+              database,
+              '--clean',
+              '--if-exists',
+              '--single-transaction',
+              '--exit-on-error',
+            ],
+            { input },
+          );
+          await finishSnapshotCommand(restore, signal, 'History snapshot restore failed');
+          await verifyIdentity(client.sql, project, runtimeUser);
+        } finally {
+          closeSync(input);
+        }
       },
       historyDiskAvailable: async () => {
         const output = await runDocker([

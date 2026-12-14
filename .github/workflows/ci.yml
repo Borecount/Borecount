@@ -118,6 +118,11 @@ jobs:
       - name: Run integration tests
         run: bun test --max-concurrency=1 $(find packages -type f -path '*/test/integration/*.test.ts' | sort)
 
+      - name: Verify benchmark snapshots and drain diagnostics
+        run: >-
+          env -u DATABASE_URL -u DATABASE_URL_TEST
+          bun test scripts/benchmarks/test/integration/history-snapshot.test.ts
+
       - name: Verify clean migration and backup restore
         run: bun run migration:verify
 

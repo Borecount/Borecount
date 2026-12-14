@@ -7,6 +7,7 @@ import {
   Latencies,
   measure,
   measureWithDrain,
+  observeTransactionEntry,
 } from './measurement';
 import { matrix, parseOptions } from './options';
 import { listScenarios, loadScenario } from './scenarios';
@@ -157,4 +158,27 @@ test('bounds a stuck phase on deadline and on abort', async () => {
   const interrupted = measureWithDrain({ ...input, durationMs: 60_000 }, 10);
   controller.abort();
   await expect(interrupted).rejects.toBeInstanceOf(DrainTimeout);
+});
+
+test('captures the phase and pending transaction entry when a worker stalls', async () => {
+  const input = {
+    concurrency: 2,
+    durationMs: 20,
+    phase: 'warmup' as const,
+    signal: new AbortController().signal,
+    run: ({ worker }: { worker: number }) =>
+      observeTransactionEntry(
+        (action) => (worker === 0 ? new Promise<never>(() => {}) : action(undefined)),
+        () => new Promise<never>(() => {}),
+      ),
+  };
+  await expect(measureWithDrain(input, 10)).rejects.toMatchObject({
+    diagnostics: {
+      phase: 'warmup',
+      inFlight: 2,
+      oldestOperationMs: expect.any(Number),
+      pendingTransactionEntry: 1,
+      oldestTransactionEntryMs: expect.any(Number),
+    },
+  });
 });

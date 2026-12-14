@@ -50,8 +50,13 @@ Smoke defaults to one worker, no warmup, one one-second trial, and at most eight
 Each worker waits for the current logical operation to complete before starting another. Calls
 use real committed service transactions and durations include pool queuing and commit. The
 runner stops issuing work at the monotonic deadline or on interruption. The in-flight calls
-get up to five seconds to drain. If the limit expires, the runner fails the trial and closes
-the disposable database connections immediately, cancelling outstanding queries. Throughput uses
+get up to five seconds to drain. If the limit expires, the runner takes a bounded diagnostic snapshot before closing the
+disposable database connections and cancelling outstanding queries. The JSON
+`drainDiagnostics` records the phase, active operation count and oldest operation age,
+pending transaction entry count and oldest wait, and PostgreSQL session counts by state
+and wait event. Transaction entry includes waiting for the pool, starting the transaction
+and setting tenant context when applicable. Activity is sampled through the admin connection
+and may be unavailable if PostgreSQL does not respond within 750 ms. Throughput uses
 actual wall time including drain. Warmup starts from the same fixture as the measured phase, has
 separate timings and counters, and its effects are included in reconciliation. Each trial starts
 with an equivalent fresh database. There are no automatic retries.

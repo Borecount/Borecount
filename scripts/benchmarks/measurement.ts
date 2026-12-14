@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { isDomainError } from '@borecount/core/errors';
 
 export type Operation = {
@@ -125,13 +126,71 @@ export function classifyUnexpected(error: unknown) {
   return isDomainError(error) ? 'domain' : 'unexpected';
 }
 
-export class DrainTimeout extends Error {}
+type PendingOperation = {
+  startedAt: number;
+  transactionEntries?: Set<{ startedAt: number }>;
+};
+
+const currentOperation = new AsyncLocalStorage<PendingOperation>();
+
+// Until the transaction callback starts, pool acquisition and transaction setup are inseparable.
+export async function observeTransactionEntry<T, Tx>(
+  begin: (action: (tx: Tx) => Promise<T>) => Promise<T>,
+  action: (tx: Tx) => Promise<T>,
+): Promise<T> {
+  const operation = currentOperation.getStore();
+  if (!operation) return begin(action);
+  operation.transactionEntries ??= new Set();
+  const entries = operation.transactionEntries;
+  const entry = { startedAt: performance.now() };
+  entries.add(entry);
+  try {
+    return await begin((tx) => {
+      entries.delete(entry);
+      return action(tx);
+    });
+  } finally {
+    entries.delete(entry);
+  }
+}
+
+export class DrainTimeout extends Error {
+  constructor(
+    readonly diagnostics: {
+      phase: Operation['phase'];
+      inFlight: number;
+      oldestOperationMs: number | null;
+      pendingTransactionEntry: number;
+      oldestTransactionEntryMs: number | null;
+    },
+  ) {
+    super('Benchmark drain deadline exceeded');
+  }
+}
 
 export async function measureWithDrain(input: Parameters<typeof measure>[0], graceMs = 5_000) {
   let timer: ReturnType<typeof setTimeout>;
   const deadline = performance.now() + input.durationMs + graceMs;
   const timeout = Promise.withResolvers<never>();
-  const expire = () => timeout.reject(new DrainTimeout('Benchmark drain deadline exceeded'));
+  const pending = new Map<number, PendingOperation>();
+  const expire = () => {
+    const now = performance.now();
+    const operations = [...pending.values()];
+    const entering = operations.flatMap(({ transactionEntries }) =>
+      transactionEntries ? Array.from(transactionEntries, ({ startedAt }) => now - startedAt) : [],
+    );
+    timeout.reject(
+      new DrainTimeout({
+        phase: input.phase,
+        inFlight: operations.length,
+        oldestOperationMs: operations.length
+          ? Math.max(...operations.map(({ startedAt }) => now - startedAt))
+          : null,
+        pendingTransactionEntry: entering.length,
+        oldestTransactionEntryMs: entering.length ? Math.max(...entering) : null,
+      }),
+    );
+  };
   const stop = () => {
     clearTimeout(timer);
     timer = setTimeout(expire, Math.min(graceMs, Math.max(0, deadline - performance.now())));
@@ -139,7 +198,21 @@ export async function measureWithDrain(input: Parameters<typeof measure>[0], gra
   timer = setTimeout(expire, input.durationMs + graceMs);
   input.signal.addEventListener('abort', stop, { once: true });
   try {
-    return await Promise.race([measure(input), timeout.promise]);
+    return await Promise.race([
+      measure({
+        ...input,
+        async run(operation) {
+          const state = { startedAt: performance.now() };
+          pending.set(operation.worker, state);
+          try {
+            return await currentOperation.run(state, () => input.run(operation));
+          } finally {
+            pending.delete(operation.worker);
+          }
+        },
+      }),
+      timeout.promise,
+    ]);
   } finally {
     clearTimeout(timer);
     input.signal.removeEventListener('abort', stop);

@@ -95,10 +95,38 @@ async function verifyWallet(context: ScenarioContext, tenantId: string, wallet: 
       from credit_grant_capacity_versions where grant_id = $1
     ), latest as (
       select * from history order by version desc limit 1
-    ), wallet_holds as (
-      select h.id, h.reference, he.id as hold_entry_id
+    ), valid_holds as materialized (
+      select h.id, h.reference, a.id as allocation_id,
+        reservation.version as reservation_version, release.version as release_version
       from holds h join hold_entries he on he.hold_id = h.id
-      where he.account_id = $2
+      join credit_grant_hold_allocations a on a.hold_entry_id = he.id and a.grant_id = $1
+      join history reservation on reservation.source_allocation_id = a.id
+      join history release on release.source_hold_id = h.id
+      where he.account_id = $2 and a.account_id = $2 and a.amount_minor = 20
+        and reservation.reserved_minor - reservation.previously_reserved = 20
+        and reservation.remaining_minor = reservation.previously_remaining
+        and release.remaining_minor = release.previously_remaining
+        and release.previously_reserved - release.reserved_minor =
+          case when h.reference like '%-capture' then 8 else 20 end
+        and release.version > reservation.version
+    ), capture_events as materialized (
+      select t.hold_id, t.reference, capture.version
+      from history capture
+      join entries e on e.id = capture.source_entry_id and e.account_id = $2
+      join credit_grant_entries c on c.entry_id = e.id and c.grant_id = $1
+      join transactions t on t.id = e.transaction_id
+      where t.hold_id is not null and c.kind = 'CONSUMPTION' and c.amount_minor = 12
+        and e.signed_amount_minor = 12
+        and capture.previously_remaining - capture.remaining_minor = 12
+        and capture.previously_reserved - capture.reserved_minor = 12
+    ), verified_holds as (
+      select h.allocation_id
+      from valid_holds h
+      left join capture_events capture on capture.hold_id = h.id
+        and capture.reference = regexp_replace(h.reference, '-capture$', '-commit')
+        and capture.version > h.reservation_version and capture.version < h.release_version
+      group by h.allocation_id, h.reference
+      having count(capture.version) = case when h.reference like '%-capture' then 1 else 0 end
     )
     select consumed_minor::text as consumed, reserved_minor::text as reserved,
       remaining_minor::text as remaining,
@@ -113,29 +141,7 @@ async function verifyWallet(context: ScenarioContext, tenantId: string, wallet: 
       (select count(*)::int from history where source_hold_id is not null) as "releaseVersions",
       (select count(*)::int from credit_grant_entries where grant_id = $1
         and kind = 'CONSUMPTION' and amount_minor = 12) as "consumptionLinks",
-      (select count(*)::int from wallet_holds h
-        join credit_grant_hold_allocations a on a.hold_entry_id = h.hold_entry_id and a.grant_id = $1
-        join history reservation on reservation.source_allocation_id = a.id
-        join history release on release.source_hold_id = h.id
-        where a.account_id = $2 and a.amount_minor = 20
-          and reservation.reserved_minor - reservation.previously_reserved = 20
-          and reservation.remaining_minor = reservation.previously_remaining
-          and release.remaining_minor = release.previously_remaining
-          and release.previously_reserved - release.reserved_minor =
-            case when h.reference like '%-capture' then 8 else 20 end
-          and release.version > reservation.version
-          and (select count(*) from transactions t
-            join entries e on e.transaction_id = t.id and e.account_id = $2
-            join credit_grant_entries c on c.entry_id = e.id and c.grant_id = a.grant_id
-            join history capture on capture.source_entry_id = e.id
-            where t.hold_id = h.id
-              and t.reference = regexp_replace(h.reference, '-capture$', '-commit')
-              and c.kind = 'CONSUMPTION' and c.amount_minor = 12
-              and e.signed_amount_minor = 12
-              and capture.previously_remaining - capture.remaining_minor = 12
-              and capture.previously_reserved - capture.reserved_minor = 12
-              and capture.version > reservation.version and capture.version < release.version)
-            = case when h.reference like '%-capture' then 1 else 0 end) as "verifiedHolds"
+      (select count(*)::int from verified_holds) as "verifiedHolds"
     from latest
   `,
       [wallet.grant.id, wallet.wallet.id],
