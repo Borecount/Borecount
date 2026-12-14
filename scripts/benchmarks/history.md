@@ -48,4 +48,7 @@ each measurement, including the first one, and validates data counts, projected 
 grant capacity and tenant isolation. Each target is a separate guarded disposable database.
 The archive digest and preparation time go into the JSON report. Snapshot directories and
 archives are local scratch data and should stay out of version control. Interrupting a run
-stops archive hashing and the dump or restore command before the disposable database is removed.
+stops archive hashing, dump and restore commands, or active verification sessions before
+the disposable database is removed. If two runners build the same profile concurrently,
+the first validated archive wins. The other runner restores that archive and verifies it
+in its own database before measuring.

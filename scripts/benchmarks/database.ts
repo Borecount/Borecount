@@ -406,6 +406,49 @@ export async function provision(
         if (!row) throw new BenchmarkFailure('lockSampleUnavailable');
         return row.waiting;
       },
+      async verifyHistory<T>(signal: AbortSignal, verify: () => Promise<T>): Promise<T> {
+        signal.throwIfAborted();
+        const abort = Promise.withResolvers<never>();
+        const verification = Promise.resolve().then(verify);
+        let stopping: Promise<void> | undefined;
+        const stop = async () => {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          try {
+            await Promise.race([
+              // Let the driver roll back the cancelled transaction before pool teardown.
+              admin`
+                select pg_cancel_backend(pid)
+                from pg_stat_activity
+                where datname = current_database() and usename = ${runtimeUser}
+                  and state = 'active'
+              `
+                .then(() => verification)
+                .catch(() => {}),
+              new Promise<void>((resolve) => {
+                timer = setTimeout(resolve, 750);
+              }),
+            ]);
+          } finally {
+            clearTimeout(timer);
+            abort.reject(signal.reason);
+          }
+        };
+        const onAbort = () => {
+          stopping = stop();
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+        try {
+          const result = await Promise.race([verification, abort.promise]);
+          signal.throwIfAborted();
+          return result;
+        } catch (error) {
+          signal.throwIfAborted();
+          throw error;
+        } finally {
+          signal.removeEventListener('abort', onAbort);
+          await stopping;
+        }
+      },
       async archiveHistory(path: string, signal: AbortSignal) {
         signal.throwIfAborted();
         const output = openSync(path, 'wx', 0o600);
