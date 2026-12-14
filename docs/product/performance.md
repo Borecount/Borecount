@@ -1,5 +1,8 @@
 # Performance on PostgreSQL 16
 
+Published benchmark harness: [`d1dfc50`](https://github.com/Borecount/Borecount/commit/d1dfc50f542a1ef23cafdadbd606a46f4a77a735).
+The archive records the source revision used for each measurement.
+
 Measured December 12–14, 2026 on an Apple M4 Pro with 14 logical CPUs, 24 GiB RAM,
 and Darwin 24.6.0 arm64. Docker exposed 14 CPUs and about 8.72 GiB RAM to its Linux VM.
 The PostgreSQL container had no explicit CPU or RAM cap. Bun 1.3.9 ran Borecount
